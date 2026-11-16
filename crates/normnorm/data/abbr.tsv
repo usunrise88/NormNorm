@@ -1,0 +1,27 @@
+# Stand-alone abbreviations: key (lowercase, without the trailing dot)	flags	expansion
+# expansion: one fixed form, or 6 comma-separated forms (nom,gen,dat,acc,ins,prep) picked by the governing preposition.
+# flags (comma-separated, "-" = none): dot = must be written with a dot; i = only after the word "и";
+# eat = always swallow the dot (the abbreviation is never sentence-final: "им. Ленина");
+# addr = choose the form with the "location" case of the preposition ("по тел." -> dative), otherwise its main case ("в мес." -> accusative).
+тел	dot,eat,addr	телефон,телефона,телефону,телефон,телефоном,телефоне
+им	dot,eat	имени
+напр	dot,eat	например
+см	dot,eat	смотри
+проч	dot	прочее
+др	dot,i	другие
+пр	dot,i	прочее
+кол-во	addr	количество,количества,количеству,количество,количеством,количестве
+л/с	addr	лицевой счёт,лицевого счёта,лицевому счёту,лицевой счёт,лицевым счётом,лицевом счёте
+р/с	addr	расчётный счёт,расчётного счёта,расчётному счёту,расчётный счёт,расчётным счётом,расчётном счёте
+к/с	addr	корреспондентский счёт,корреспондентского счёта,корреспондентскому счёту,корреспондентский счёт,корреспондентским счётом,корреспондентском счёте
+з/у	addr	земельный участок,земельного участка,земельному участку,земельный участок,земельным участком,земельном участке
+г-н	-	господин
+г-жа	-	госпожа
+мес	dot	месяц,месяца,месяцу,месяц,месяцем,месяце
+сут	dot	сутки,суток,суткам,сутки,сутками,сутках
+руб	dot	рублей
+коп	dot	копеек
+нечётн	dot	нечётные
+нечетн	dot	нечётные
+чётн	dot	чётные
+четн	dot	чётные

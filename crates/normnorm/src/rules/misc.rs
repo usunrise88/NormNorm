@@ -1,0 +1,345 @@
+//! Fractions ("3/4"), Roman numerals (centuries, chapters) and year ranges ("2020–2022 гг.").
+
+use crate::engine::{Engine, Rule, ordinal_case, resolve_case};
+use crate::grammar::{Case, FormMask, Gender};
+use crate::lexicon::Cat;
+use crate::numerals;
+use crate::rules::number::{sg_mask, year_abbr_case};
+use crate::text::*;
+
+fn digit_run(b: &[u8], p: usize) -> usize {
+    let mut q = p;
+    while q < b.len() && b[q].is_ascii_digit() {
+        q += 1;
+    }
+    q
+}
+
+fn is_dash(c: char) -> bool {
+    matches!(c, '-' | '–' | '—')
+}
+
+fn roman_char(c: char) -> Option<(char, u32)> {
+    Some(match c {
+        'I' | 'І' => ('I', 1),
+        'V' => ('V', 5),
+        'X' | 'Х' => ('X', 10),
+        'L' => ('L', 50),
+        'C' | 'С' => ('C', 100),
+        'D' => ('D', 500),
+        'M' | 'М' => ('M', 1000),
+        _ => return None,
+    })
+}
+
+fn to_roman(mut v: u32, out: &mut [char; 16]) -> usize {
+    const T: [(u32, &str); 13] = [
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut n = 0;
+    for (val, s) in T {
+        while v >= val {
+            for ch in s.chars() {
+                if n < out.len() {
+                    out[n] = ch;
+                    n += 1;
+                }
+            }
+            v -= val;
+        }
+    }
+    n
+}
+
+/// Parses a canonical Roman numeral (Latin letters or Cyrillic look-alikes) at `i`:
+/// returns its value and end. The token must not touch letters or digits.
+fn scan_roman(text: &str, i: usize) -> Option<(u32, usize)> {
+    if prev_char(text, i).is_some_and(|c| c.is_alphanumeric()) {
+        return None;
+    }
+    let mut vals = [0u32; 16];
+    let mut latin = ['\0'; 16];
+    let mut n = 0;
+    let mut end = i;
+    for c in text[i..].chars() {
+        match roman_char(c) {
+            Some((l, v)) if n < 16 => {
+                vals[n] = v;
+                latin[n] = l;
+                n += 1;
+                end += c.len_utf8();
+            }
+            _ => break,
+        }
+    }
+    if n == 0 || char_at(text, end).is_some_and(|c| c.is_alphanumeric()) {
+        return None;
+    }
+    // value with subtractive notation
+    let mut value: i64 = 0;
+    for k in 0..n {
+        if k + 1 < n && vals[k] < vals[k + 1] {
+            value -= vals[k] as i64;
+        } else {
+            value += vals[k] as i64;
+        }
+    }
+    if !(1..=3999).contains(&value) {
+        return None;
+    }
+    // canonical form only: rejects "IIII", "VX", "IC", ...
+    let mut canon = ['\0'; 16];
+    let m = to_roman(value as u32, &mut canon);
+    if m != n || canon[..m] != latin[..n] {
+        return None;
+    }
+    Some((value as u32, end))
+}
+
+enum Marker {
+    /// "в." / "вв." / "кв." — expanded to the noun "век" / "квартал".
+    Abbr { plural: bool, quarter: bool, end: usize },
+    /// A written form of "век" or "квартал".
+    Word { mask: FormMask, end: usize },
+}
+
+impl<'t> Engine<'t> {
+    /// "3/4" -> "три четвёртых", "1/2 часа" -> "одна вторая часа".
+    pub(crate) fn try_fraction(&mut self, i: usize) -> Option<usize> {
+        let b = self.b;
+        let text = self.text;
+        if prev_char(text, i).is_some_and(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | ',' | '-')) {
+            return None;
+        }
+        let e1 = digit_run(b, i);
+        if e1 - i > 3 || b.get(e1) != Some(&b'/') {
+            return None;
+        }
+        let e2 = digit_run(b, e1 + 1);
+        if !(1..=4).contains(&(e2 - e1 - 1)) {
+            return None;
+        }
+        // not "1/2/2026", "3/4.5"
+        if matches!(b.get(e2), Some(b'/') | Some(b'.') | Some(b',')) && b.get(e2 + 1).is_some_and(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let num: u64 = text[i..e1].parse().ok()?;
+        let den: u64 = text[e1 + 1..e2].parse().ok()?;
+        if num == 0 || den < 2 || num >= den || den > 1000 {
+            return None;
+        }
+        if self.addr_head_before(i) {
+            return None;
+        }
+        let gov = self.governor(i);
+        let u = self.right_unit(e2, false);
+        let case = resolve_case(gov, u.as_ref().map_or(FormMask::default(), |u| u.mask));
+        let omit = self.opts.omit_one_thousand;
+        self.tmp.clear();
+        numerals::fraction(&mut self.tmp, num, den, case, omit);
+        let mut end = e2;
+        if let Some(u) = u {
+            if u.abbr {
+                self.tmp.push(' ');
+                self.tmp.push_str(self.lex.nouns[u.entry as usize].sg[1]);
+                end = self.dot_end(u.end, u.has_dot);
+            }
+        }
+        self.emit(Rule::Decimal, i, end, false);
+        Some(end)
+    }
+
+    /// "2020–2022 гг." -> "две тысячи двадцатом – две тысячи двадцать втором годах".
+    pub(crate) fn try_year_range(&mut self, i: usize) -> Option<usize> {
+        let b = self.b;
+        let text = self.text;
+        if prev_char(text, i).is_some_and(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '/')) {
+            return None;
+        }
+        let e1 = digit_run(b, i);
+        if e1 - i != 4 {
+            return None;
+        }
+        let dash = char_at(text, e1).filter(|&c| is_dash(c))?;
+        let s2 = e1 + dash.len_utf8();
+        let e2 = digit_run(b, s2);
+        if e2 - s2 != 4 {
+            return None;
+        }
+        let y1: u64 = text[i..e1].parse().ok()?;
+        let y2: u64 = text[s2..e2].parse().ok()?;
+        if !(1000..=2999).contains(&y1) || !(1000..=2999).contains(&y2) || y1 >= y2 {
+            return None;
+        }
+        // marker: "гг." or a plural form of "год"
+        let (s, we) = next_word_span(text, e2)?;
+        lowercase_into(&mut self.lower, &text[s..we]);
+        let lex = self.lex;
+        let year = &lex.nouns[lex.year as usize];
+        // decide on the marker first: `governor` reuses the `lower` scratch buffer
+        let is_abbr = self.lower == "гг";
+        let mask = if is_abbr {
+            FormMask::default()
+        } else {
+            let fi = lex.forms.get(self.lower.as_str())?;
+            if lex.nouns[fi.entry as usize].lemma != "год" || !fi.mask.has_plural() || fi.mask.has_singular() {
+                return None;
+            }
+            fi.mask
+        };
+        let gov = self.governor(i);
+        let omit = self.opts.omit_one_thousand;
+        let (case, abbr_end) =
+            if is_abbr { (year_abbr_case(gov), Some(self.dot_end(we, b.get(we) == Some(&b'.')))) } else { (ordinal_case(gov, mask), None) };
+        self.tmp.clear();
+        numerals::ordinal(&mut self.tmp, y1, case, Gender::M, false, omit);
+        self.tmp.push_str(&text[e1..s2]);
+        numerals::ordinal(&mut self.tmp, y2, case, Gender::M, false, omit);
+        let end = match abbr_end {
+            Some(end) => {
+                self.tmp.push(' ');
+                // "годов" rather than the counting form "лет"
+                self.tmp.push_str(if case == Case::Gen { "годов" } else { year.pl[case.idx()] });
+                end
+            }
+            None => e2,
+        };
+        self.emit(Rule::Year, i, end, false);
+        Some(end)
+    }
+
+    /// Is there "по|до|и <year> год(а)|г." right after `p` ("с 2020 по 2022 год")?
+    pub(crate) fn year_chain_after(&mut self, p: usize) -> bool {
+        let text = self.text;
+        let b = self.b;
+        let Some((s, e)) = next_word_span(text, p) else { return false };
+        lowercase_into(&mut self.lower, &text[s..e]);
+        if !matches!(self.lower.as_str(), "по" | "до" | "и") {
+            return false;
+        }
+        let q = e + sep_len_at(b, e);
+        let qe = digit_run(b, q);
+        if qe - q != 4 {
+            return false;
+        }
+        let Some((s2, e2)) = next_word_span(text, qe) else { return false };
+        lowercase_into(&mut self.lower, &text[s2..e2]);
+        if matches!(self.lower.as_str(), "г" | "гг") {
+            return true;
+        }
+        let lex = self.lex;
+        lex.forms.get(self.lower.as_str()).is_some_and(|fi| lex.nouns[fi.entry as usize].lemma == "год")
+    }
+
+    /// Roman numerals: "XXI век", "XIX–XX вв.", "глава IV".
+    pub(crate) fn try_roman(&mut self, i: usize) -> Option<usize> {
+        let text = self.text;
+        let lex = self.lex;
+        let omit = self.opts.omit_one_thousand;
+        let (v1, e1) = scan_roman(text, i)?;
+        let mut vals = [v1, 0];
+        let mut nv = 1;
+        let mut end = e1;
+        let mut dash = "";
+        if let Some(c) = char_at(text, e1).filter(|&c| is_dash(c)) {
+            let s2 = e1 + c.len_utf8();
+            if let Some((v2, e2)) = scan_roman(text, s2) {
+                vals[1] = v2;
+                nv = 2;
+                dash = &text[e1..s2];
+                end = e2;
+            }
+        }
+        let gov = self.governor(i);
+
+        // century: "XXI век", "в XX в.", "XIX–XX вв."
+        let marker = self.century_marker(end);
+        if let Some(m) = marker {
+            let unit_lemma = if matches!(m, Marker::Abbr { quarter: true, .. }) { "квартал" } else { "век" };
+            let vek = &lex.nouns[lex.forms.get(unit_lemma)?.entry as usize];
+            let (case, stop) = match &m {
+                Marker::Abbr { end: me, .. } => (year_abbr_case(gov), *me),
+                Marker::Word { mask, end: me } => (ordinal_case(gov, *mask), *me),
+            };
+            self.tmp.clear();
+            numerals::ordinal(&mut self.tmp, vals[0] as u64, case, Gender::M, false, omit);
+            if nv == 2 {
+                self.tmp.push_str(dash);
+                numerals::ordinal(&mut self.tmp, vals[1] as u64, case, Gender::M, false, omit);
+            }
+            let stop = match m {
+                Marker::Abbr { plural, .. } => {
+                    self.tmp.push(' ');
+                    let plural = plural || nv == 2;
+                    self.tmp.push_str(if plural { vek.pl[case.idx()] } else { vek.sg[case.idx()] });
+                    stop
+                }
+                Marker::Word { .. } => end,
+            };
+            self.emit(Rule::Ordinal, i, stop, false);
+            return Some(stop);
+        }
+
+        if nv != 1 {
+            return None;
+        }
+        let (s, e) = prev_word_span(text, i, false)?;
+        lowercase_into(&mut self.lower, &text[s..e]);
+        // after a noun like "глава", "том", "раздел": "глава IV" -> "глава четвёртая"
+        if let Some(fi) = lex.forms.get(self.lower.as_str()) {
+            let noun = &lex.nouns[fi.entry as usize];
+            if noun.cat == Cat::OrdPre {
+                let case = ordinal_case(None, sg_mask(fi.mask));
+                self.tmp.clear();
+                numerals::ordinal(&mut self.tmp, v1 as u64, case, noun.gender, false, omit);
+                self.emit(Rule::Ordinal, i, e1, false);
+                return Some(e1);
+            }
+        }
+        // a street named after a monarch: "ул. Петра I" -> "улица Петра первого"
+        if v1 <= 20 && text[s..].chars().next().is_some_and(is_cyr_upper) {
+            if let Some((s2, e2)) = prev_word_span(text, s, true) {
+                lowercase_into(&mut self.lower, &text[s2..e2]);
+                if lex.addr.contains_key(self.lower.as_str()) || lex.addr_heads.contains_key(self.lower.as_str()) {
+                    self.tmp.clear();
+                    numerals::ordinal(&mut self.tmp, v1 as u64, Case::Gen, Gender::M, false, omit);
+                    self.emit(Rule::Ordinal, i, e1, false);
+                    return Some(e1);
+                }
+            }
+        }
+        None
+    }
+
+    fn century_marker(&mut self, end: usize) -> Option<Marker> {
+        let text = self.text;
+        let b = self.b;
+        let lex = self.lex;
+        let (s, e) = next_word_span(text, end)?;
+        lowercase_into(&mut self.lower, &text[s..e]);
+        let has_dot = b.get(e) == Some(&b'.');
+        match self.lower.as_str() {
+            "вв" => return Some(Marker::Abbr { plural: true, quarter: false, end: self.dot_end(e, has_dot) }),
+            "в" if has_dot => return Some(Marker::Abbr { plural: false, quarter: false, end: self.dot_end(e, true) }),
+            "кв" if has_dot => return Some(Marker::Abbr { plural: false, quarter: true, end: self.dot_end(e, true) }),
+            _ => {}
+        }
+        let fi = lex.forms.get(self.lower.as_str())?;
+        if matches!(lex.nouns[fi.entry as usize].lemma, "век" | "квартал") {
+            return Some(Marker::Word { mask: fi.mask, end: e });
+        }
+        None
+    }
+}

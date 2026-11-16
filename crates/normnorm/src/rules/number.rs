@@ -1,0 +1,986 @@
+//! Numbers: the context-sensitive core. A number is read as a cardinal, ordinal,
+//! decimal, amount of money, measure, year or day depending on its neighbours.
+
+use crate::engine::{Engine, Rule, ordinal_case, resolve_case};
+use crate::grammar::{Case, FormMask, Gender};
+use crate::lexicon::{Cat, Prep};
+use crate::numerals::{self, Quant, quant};
+use crate::text::*;
+
+/// A short digit string kept on the stack.
+#[derive(Clone, Copy)]
+pub(crate) struct Digits {
+    buf: [u8; 24],
+    len: u8,
+}
+
+impl Digits {
+    fn new() -> Self {
+        Digits { buf: [0; 24], len: 0 }
+    }
+    fn push(&mut self, d: u8) -> bool {
+        if self.len as usize >= self.buf.len() {
+            return false;
+        }
+        self.buf[self.len as usize] = d;
+        self.len += 1;
+        true
+    }
+    pub(crate) fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len as usize]).unwrap_or("")
+    }
+    fn len(&self) -> usize {
+        self.len as usize
+    }
+}
+
+pub(crate) struct NumTok {
+    pub end: usize,
+    pub int: Digits,
+    /// Byte range of the fraction digits in the text.
+    pub frac: Option<(usize, usize)>,
+}
+
+/// A unit / currency / noun token right after a number.
+pub(crate) struct UnitTok {
+    pub entry: u32,
+    /// End of the token, excluding a trailing dot.
+    pub end: usize,
+    pub has_dot: bool,
+    /// An abbreviation (to be expanded) rather than a full word.
+    pub abbr: bool,
+    pub mask: FormMask,
+    /// The token is exactly "г".
+    pub is_g: bool,
+}
+
+fn quant_of(int: &str) -> Quant {
+    let b = int.as_bytes();
+    let l = b.len();
+    if l == 0 {
+        return Quant::Many;
+    }
+    let d1 = (b[l - 1] - b'0') as u64;
+    let d2 = if l >= 2 { (b[l - 2] - b'0') as u64 * 10 + d1 } else { d1 };
+    quant(d2)
+}
+
+/// A number that ends in a scale word ("20 000": "двадцать тысяч") governs the genitive plural in every case.
+fn ends_with_scale(int: &str) -> bool {
+    int.len() > 3 && int.ends_with("000") && int.bytes().any(|c| c != b'0')
+}
+
+/// The counted noun for an integer: "двадцатью тысячами рублей", but "двадцатью рублями".
+fn count_form_for(noun: &crate::lexicon::Noun, int: &str, case: Case) -> &'static str {
+    if ends_with_scale(int) { noun.pl[Case::Gen.idx()] } else { noun.count_form(quant_of(int), case) }
+}
+
+pub(crate) fn sg_mask(m: FormMask) -> FormMask {
+    FormMask(m.0 & 0x3f)
+}
+
+/// Case for the year noun when it is written as an abbreviation ("в 2026 г.").
+pub(crate) fn year_abbr_case(gov: Option<&Prep>) -> Case {
+    match gov {
+        None => Case::Nom,
+        Some(p) if p.word == "в" => Case::Prep,
+        Some(p) => p.primary,
+    }
+}
+
+/// Reads "-й", "-го", "-х", ... after a digit string.
+fn decode_ord_suffix(s: &str, gov: Option<&Prep>, noun_gender: Option<Gender>, plural: bool) -> Option<(Case, Gender, bool)> {
+    use Case::*;
+    use Gender::*;
+    let prep_gov = gov.is_some_and(|p| p.primary == Prep || p.alt == Some(Prep));
+    let g = |d: Gender| noun_gender.unwrap_or(d);
+    Some(match s {
+        "й" | "ый" | "ий" => (Nom, M, false),
+        "я" | "ая" => (Nom, F, false),
+        "е" => {
+            if plural {
+                (Nom, M, true)
+            } else {
+                (Nom, N, false)
+            }
+        }
+        "ое" => (Nom, N, false),
+        "ые" | "ие" => (Nom, M, true),
+        "ой" => match gov {
+            Some(p) => (if prep_gov { Prep } else { p.primary }, F, false),
+            None => (Nom, M, false),
+        },
+        "го" | "ого" | "его" => (Gen, g(M), false),
+        "му" | "ому" | "ему" => (Dat, g(M), false),
+        "м" | "ым" | "им" => (if prep_gov { Prep } else { Ins }, g(M), false),
+        "ом" | "ем" => (Prep, g(M), false),
+        "ю" | "ую" => (Acc, F, false),
+        "х" | "ых" | "их" => (if prep_gov { Prep } else { Gen }, M, true),
+        "ми" | "ыми" | "ими" => (Ins, M, true),
+        _ => return None,
+    })
+}
+
+/// Scans the run of letters/symbols that may be a unit starting at `p`.
+fn scan_unit_run(text: &str, p: usize) -> usize {
+    let mut end = p;
+    let mut it = text[p..].char_indices().peekable();
+    while let Some(&(off, ch)) = it.peek() {
+        let abs = p + off;
+        if is_letter(ch) {
+            end = abs + ch.len_utf8();
+            it.next();
+        } else if ch == '²' || ch == '³' {
+            end = abs + ch.len_utf8();
+            break;
+        } else if matches!(ch, '.' | '·' | '*') {
+            it.next();
+            match it.peek() {
+                Some(&(_, c2)) if is_letter(c2) => continue,
+                _ => break,
+            }
+        } else if (ch == '2' || ch == '3') && matches!(&text[p..end], "м" | "км" | "см" | "мм") {
+            end = abs + 1;
+            break;
+        } else {
+            break;
+        }
+    }
+    // "кв. м" / "куб. м" written with a space
+    if matches!(&text[p..end], "кв" | "куб") && text[end..].starts_with(". м") && !text[end + 4..].chars().next().is_some_and(is_letter)
+    {
+        end += 4;
+    }
+    end
+}
+
+impl<'t> Engine<'t> {
+    pub(crate) fn rule_digits(&mut self, i: usize) -> Option<usize> {
+        if let Some(e) = self.try_phone(i) {
+            return Some(e);
+        }
+        if let Some(e) = self.try_date(i) {
+            return Some(e);
+        }
+        if let Some(e) = self.try_time(i) {
+            return Some(e);
+        }
+        if let Some(e) = self.try_fraction(i) {
+            return Some(e);
+        }
+        if let Some(e) = self.try_year_range(i) {
+            return Some(e);
+        }
+        self.try_number(i)
+    }
+
+    pub(crate) fn scan_number(&self, i: usize, allow_group: bool) -> Option<NumTok> {
+        let b = self.b;
+        let n = b.len();
+        let mut int = Digits::new();
+        let mut j = i;
+        while j < n && b[j].is_ascii_digit() {
+            if !int.push(b[j]) {
+                return None;
+            }
+            j += 1;
+        }
+        if allow_group && int.len() <= 3 {
+            // "1 753 000": groups of exactly three digits after a space / no-break space
+            loop {
+                let sep = sep_len_at(b, j);
+                if sep == 0 {
+                    break;
+                }
+                let k = j + sep;
+                if k + 3 <= n && b[k..k + 3].iter().all(u8::is_ascii_digit) && !(k + 3 < n && b[k + 3].is_ascii_digit()) {
+                    for &d in &b[k..k + 3] {
+                        if !int.push(d) {
+                            return None;
+                        }
+                    }
+                    j = k + 3;
+                } else {
+                    break;
+                }
+            }
+        }
+        let mut frac = None;
+        if j + 1 < n && (b[j] == b',' || b[j] == b'.') && b[j + 1].is_ascii_digit() {
+            let fs = j + 1;
+            let mut fe = fs;
+            while fe < n && b[fe].is_ascii_digit() {
+                fe += 1;
+            }
+            let more = fe + 1 < n && (b[fe] == b'.' || b[fe] == b',') && b[fe + 1].is_ascii_digit();
+            if !more {
+                frac = Some((fs, fe));
+                j = fe;
+            }
+        }
+        Some(NumTok { end: j, int, frac })
+    }
+
+    /// Looks for a unit / currency / counted noun right after `after`.
+    /// With `kop_ctx`, a lone "к" is accepted as "копейка".
+    pub(crate) fn right_unit(&mut self, after: usize, kop_ctx: bool) -> Option<UnitTok> {
+        let lex = self.lex;
+        let text = self.text;
+        let b = self.b;
+        let mut p = after;
+        p += sep_len_at(b, p);
+        let c = char_at(text, p)?;
+        let (end, symbol) = if matches!(c, '%' | '₽' | '€' | '$') {
+            (p + c.len_utf8(), true)
+        } else if c == '°' {
+            let mut e = p + c.len_utf8();
+            if let Some(c2) = char_at(text, e) {
+                if c2 == 'C' || c2 == 'С' {
+                    e += c2.len_utf8();
+                }
+            }
+            (e, true)
+        } else if is_letter(c) {
+            (scan_unit_run(text, p), false)
+        } else {
+            return None;
+        };
+        let mut end = end;
+        loop {
+            let run = &text[p..end];
+            let mut found: Option<(u32, bool, FormMask)> = lex.unit_abbr.get(run).map(|&idx| (idx, true, FormMask::default()));
+            if found.is_none() && !symbol {
+                lowercase_into(&mut self.lower, run);
+                if !run.contains(['.', '·', '*', '²', '³']) {
+                    if let Some(fi) = lex.forms.get(self.lower.as_str()) {
+                        found = Some((fi.entry, false, fi.mask));
+                    }
+                }
+                if found.is_none() && run.chars().count() >= 2 {
+                    if let Some(&idx) = lex.unit_abbr.get(self.lower.as_str()) {
+                        found = Some((idx, true, FormMask::default()));
+                    }
+                }
+                if found.is_none() && kop_ctx && self.lower == "к" {
+                    found = Some((lex.kop, true, FormMask::default()));
+                }
+            }
+            if let Some((entry, abbr, mask)) = found {
+                return Some(UnitTok { entry, end, has_dot: b.get(end) == Some(&b'.'), abbr, mask, is_g: run == "г" });
+            }
+            // "тыс.руб": retry with the part before the last inner dot
+            match text[p..end].rfind(['.', '·', '*']) {
+                Some(pos) if pos > 0 => end = p + pos,
+                _ => return None,
+            }
+        }
+    }
+
+    fn write_number(&mut self, tok: &NumTok, case: Case, gender: Gender) {
+        let omit = self.opts.omit_one_thousand;
+        match tok.frac {
+            Some((fs, fe)) => numerals::decimal(&mut self.tmp, tok.int.as_str(), &self.text[fs..fe], case, omit),
+            None => numerals::cardinal_digits(&mut self.tmp, tok.int.as_str(), case, gender, omit),
+        }
+    }
+
+    pub(crate) fn try_number(&mut self, i: usize) -> Option<usize> {
+        let text = self.text;
+        let omit = self.opts.omit_one_thousand;
+        let head = self.addr_head_before(i);
+        let mut tok = self.scan_number(i, !head)?;
+        if head {
+            // "площадь 45 кв.м" is an area, not an address; decimals are never house numbers
+            let lex = self.lex;
+            let measure_follows = self
+                .right_unit(tok.end, false)
+                .is_some_and(|u| matches!(lex.nouns[u.entry as usize].cat, Cat::Unit | Cat::Money | Cat::Scale));
+            if (tok.frac.is_some() && !self.head_doc) || measure_follows {
+                tok = self.scan_number(i, true)?;
+            } else {
+                // "ул. 1-я Курская": an ordinal suffix makes it a name, not a house number
+                if self.b.get(tok.end) == Some(&b'-') {
+                    if let Some(e) = self.try_ord_suffix(i, &tok, None) {
+                        return Some(e);
+                    }
+                }
+                return self.number_after_head(i, &tok);
+            }
+        }
+        let gov = self.governor(i);
+        let has_frac = tok.frac.is_some();
+        let int_val = tok.int.as_str().parse::<u64>().ok();
+
+        // 1. "5-й", "15-го", "90-х"; "2-комнатная" -> "двухкомнатная"
+        if !has_frac {
+            if let Some(e) = self.try_ord_suffix(i, &tok, gov) {
+                return Some(e);
+            }
+            if let Some(e) = self.try_compound(i, &tok) {
+                return Some(e);
+            }
+            if let Some(e) = self.try_slash_pair(i, &tok) {
+                return Some(e);
+            }
+        }
+
+        // 2. number + unit / currency / counted noun
+        if let Some(u) = self.right_unit(tok.end, false) {
+            if let Some(e) = self.number_with_unit(i, &tok, &u, gov) {
+                return Some(e);
+            }
+        }
+
+        // 3. day before a month: "30 февраля", "с 1 по 5 марта"
+        if !has_frac && int_val.is_some_and(|v| (1..=31).contains(&v)) && self.month_or_chain_after(tok.end) {
+            let case = resolve_case(gov, FormMask::default());
+            self.tmp.clear();
+            numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), case, Gender::N, false, omit);
+            self.emit(Rule::Date, i, tok.end, false);
+            return Some(tok.end);
+        }
+
+        // 4. year after a month: "30 февраля 2027"
+        if !has_frac && tok.int.len() == 4 && matches!(int_val, Some(1000..=2999)) && self.prev_word_matches_dot(i, year_follows_word) {
+            self.tmp.clear();
+            numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), Case::Gen, Gender::M, false, omit);
+            self.emit(Rule::Year, i, tok.end, false);
+            return Some(tok.end);
+        }
+
+        // 4b. year before "по|до|и <year> год": "с 2020 по 2022 год"
+        if !has_frac && tok.int.len() == 4 && matches!(int_val, Some(1000..=2999)) && self.year_chain_after(tok.end) {
+            let case = resolve_case(gov, FormMask::default());
+            self.tmp.clear();
+            numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), case, Gender::M, false, omit);
+            self.emit(Rule::Year, i, tok.end, false);
+            return Some(tok.end);
+        }
+
+        // 5. unit-less amount in a money context: "в размере 16286,82"
+        if let Some((fs, fe)) = tok.frac {
+            if self.opts.unitless_money && fe - fs == 2 && self.prev_word_matches(i, is_money_context) {
+                let lex = self.lex;
+                let noun = &lex.nouns[lex.rub as usize];
+                let case = resolve_case(gov, FormMask::default());
+                let kop: u64 = text[fs..fe].parse().unwrap_or(0);
+                self.write_money(tok.int.as_str(), Some(kop), lex.rub, noun.gender, case);
+                self.emit(Rule::Money, i, tok.end, true);
+                return Some(tok.end);
+            }
+        }
+
+        // 6. identifiers (account numbers, "0123") are spelled digit by digit
+        let digits = tok.int.as_str();
+        if !has_frac && (digits.len() >= 9 || (digits.len() > 1 && digits.starts_with('0'))) {
+            self.tmp.clear();
+            numerals::spell_digits(&mut self.tmp, digits);
+            self.emit(Rule::Cardinal, i, tok.end, true);
+            return Some(tok.end);
+        }
+
+        // 7. default: agree with the noun that follows (for a range "1-2 услуги": the one after the range)
+        let look_from = self.range_tail(tok.end);
+        let q = if has_frac {
+            Quant::Many
+        } else if look_from != tok.end {
+            // the noun after a range agrees with the last number: "1-2 услуги" -> "одна-две услуги"
+            let mut s = look_from;
+            while s > 0 && self.b[s - 1].is_ascii_digit() {
+                s -= 1;
+            }
+            quant_of(&text[s..look_from])
+        } else {
+            quant_of(tok.int.as_str())
+        };
+        let noun = self.right_noun(look_from, q);
+        let case = resolve_case(gov, noun.mask);
+        self.tmp.clear();
+        self.write_number(&tok, case, noun.gender);
+        self.emit(if has_frac { Rule::Decimal } else { Rule::Cardinal }, i, tok.end, false);
+        Some(tok.end)
+    }
+
+    /// "<rubles> рублей <kopecks> копеек" into `self.tmp`.
+    fn write_money(&mut self, int: &str, sub_val: Option<u64>, entry: u32, gender: Gender, case: Case) {
+        let lex = self.lex;
+        let omit = self.opts.omit_one_thousand;
+        let noun = &lex.nouns[entry as usize];
+        self.tmp.clear();
+        numerals::cardinal_digits(&mut self.tmp, int, case, gender, omit);
+        self.tmp.push(' ');
+        self.tmp.push_str(count_form_for(noun, int, case));
+        if let (Some(sv), Some(sub)) = (sub_val, lex.sub_unit(entry)) {
+            if sv > 0 {
+                let sn = &lex.nouns[sub as usize];
+                self.tmp.push(' ');
+                numerals::cardinal(&mut self.tmp, sv, case, sn.gender, omit);
+                self.tmp.push(' ');
+                self.tmp.push_str(sn.count_form(quant(sv), case));
+            }
+        }
+    }
+
+    /// "1753 р. 35 к." — the kopecks that follow a ruble token ending at `p`.
+    fn scan_kopecks(&mut self, p: usize, sub_entry: u32) -> Option<(u64, usize)> {
+        let b = self.b;
+        let n = b.len();
+        let mut q = p;
+        q += sep_len_at(b, q);
+        let ds = q;
+        while q < n && b[q].is_ascii_digit() {
+            q += 1;
+        }
+        let dl = q - ds;
+        if dl == 0 || dl > 2 {
+            return None;
+        }
+        if b.get(q).is_some_and(|c| matches!(c, b'.' | b',')) && b.get(q + 1).is_some_and(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let val: u64 = self.text[ds..q].parse().ok()?;
+        let u2 = self.right_unit(q, true)?;
+        if u2.entry != sub_entry {
+            return None;
+        }
+        let end = if u2.abbr { self.dot_end(u2.end, u2.has_dot) } else { u2.end };
+        Some((val, end))
+    }
+
+    fn number_with_unit(&mut self, i: usize, tok: &NumTok, u: &UnitTok, gov: Option<&'static Prep>) -> Option<usize> {
+        let lex = self.lex;
+        let text = self.text;
+        let omit = self.opts.omit_one_thousand;
+        let noun = &lex.nouns[u.entry as usize];
+        let has_frac = tok.frac.is_some();
+        let int = tok.int.as_str();
+        let int_val = int.parse::<u64>().ok();
+
+        // Years: "2026 г.", "в 2026 году"
+        if !has_frac && noun.lemma == "год" && matches!(int_val, Some(1000..=2999)) && (u.is_g || (!u.abbr && u.mask.has_singular())) {
+            // "г" resolves to the year noun, not to grams
+            let year_noun = &lex.nouns[lex.year as usize];
+            let case = if u.abbr { self.year_case_for_abbr(i, gov) } else { ordinal_case(gov, sg_mask(u.mask)) };
+            self.tmp.clear();
+            numerals::ordinal_digits(&mut self.tmp, int, case, Gender::M, false, omit);
+            let end = if u.abbr {
+                self.tmp.push(' ');
+                self.tmp.push_str(year_noun.sg[case.idx()]);
+                self.dot_end(u.end, u.has_dot)
+            } else {
+                tok.end
+            };
+            self.emit(Rule::Year, i, end, false);
+            return Some(end);
+        }
+        if !has_frac && u.is_g && matches!(int_val, Some(1000..=2999)) {
+            // "г" after a year-like number (the noun entry is grams): same reading
+            let year_noun = &lex.nouns[lex.year as usize];
+            let case = self.year_case_for_abbr(i, gov);
+            self.tmp.clear();
+            numerals::ordinal_digits(&mut self.tmp, int, case, Gender::M, false, omit);
+            self.tmp.push(' ');
+            self.tmp.push_str(year_noun.sg[case.idx()]);
+            let end = self.dot_end(u.end, u.has_dot);
+            self.emit(Rule::Year, i, end, false);
+            return Some(end);
+        }
+
+        match noun.cat {
+            Cat::Money => {
+                let mut sub_val: Option<u64> = None;
+                let mut end = if u.abbr { self.dot_end(u.end, u.has_dot) } else { u.end };
+                if let Some((fs, fe)) = tok.frac {
+                    let flen = fe - fs;
+                    if flen > 2 {
+                        return None;
+                    }
+                    let f: u64 = text[fs..fe].parse().ok()?;
+                    sub_val = Some(if flen == 1 { f * 10 } else { f });
+                } else if let Some(sub) = lex.sub_unit(u.entry) {
+                    if let Some((v, e)) = self.scan_kopecks(end, sub) {
+                        sub_val = Some(v);
+                        end = e;
+                    }
+                }
+                let case = resolve_case(gov, u.mask);
+                self.write_money(int, sub_val, u.entry, noun.gender, case);
+                self.append_per_unit(Cat::Money, &mut end);
+                self.emit(Rule::Money, i, end, false);
+                Some(end)
+            }
+            Cat::Date | Cat::Ord if !has_frac && !u.abbr => {
+                let sg = sg_mask(u.mask);
+                let ok = match noun.cat {
+                    Cat::Date => sg.0 != 0,
+                    _ => {
+                        let non_gen = sg.case_bits() & !(1 << Case::Gen.idx()) != 0;
+                        let gen_gov = gov.is_some_and(|p| p.primary == Case::Gen);
+                        sg.0 != 0 && (non_gen || gen_gov)
+                    }
+                };
+                if !ok {
+                    return self.unit_generic(i, tok, u, gov);
+                }
+                let case = ordinal_case(gov, sg);
+                self.tmp.clear();
+                numerals::ordinal_digits(&mut self.tmp, int, case, noun.gender, false, omit);
+                self.emit(Rule::Ordinal, i, tok.end, false);
+                Some(tok.end)
+            }
+            Cat::Scale if u.abbr => {
+                let case = resolve_case(gov, FormMask::default());
+                let end1 = self.dot_end(u.end, u.has_dot);
+                self.tmp.clear();
+                self.write_number(tok, case, noun.gender);
+                self.tmp.push(' ');
+                self.tmp.push_str(if has_frac { noun.sg[1] } else { noun.count_form(quant_of(int), case) });
+                let mut end = end1;
+                if let Some(u2) = self.right_unit(end1, false) {
+                    let n2 = &lex.nouns[u2.entry as usize];
+                    if matches!(n2.cat, Cat::Money | Cat::Unit | Cat::Count) {
+                        self.tmp.push(' ');
+                        self.tmp.push_str(n2.pl[1]);
+                        end = if u2.abbr { self.dot_end(u2.end, u2.has_dot) } else { u2.end };
+                    }
+                }
+                self.emit(Rule::Unit, i, end, false);
+                Some(end)
+            }
+            _ => self.unit_generic(i, tok, u, gov),
+        }
+    }
+
+    /// Measures and counted nouns: "5 кг" -> "пять килограммов", "до 15 часов" -> "до пятнадцати часов".
+    fn unit_generic(&mut self, i: usize, tok: &NumTok, u: &UnitTok, gov: Option<&'static Prep>) -> Option<usize> {
+        let lex = self.lex;
+        let noun = &lex.nouns[u.entry as usize];
+        let has_frac = tok.frac.is_some();
+        let case = resolve_case(gov, u.mask);
+        self.tmp.clear();
+        if !self.write_tantum(tok, case, noun.lemma) {
+            self.write_number(tok, case, noun.gender);
+        }
+        if u.abbr {
+            self.tmp.push(' ');
+            self.tmp.push_str(if has_frac { noun.sg[1] } else { count_form_for(noun, tok.int.as_str(), case) });
+            let mut end = self.dot_end(u.end, u.has_dot);
+            self.append_per_unit(noun.cat, &mut end);
+            let rule = if noun.lemma == "процент" { Rule::Percent } else { Rule::Unit };
+            self.emit(rule, i, end, false);
+            Some(end)
+        } else {
+            // the noun is already in the text: replace the number only
+            self.emit(if has_frac { Rule::Decimal } else { Rule::Cardinal }, i, tok.end, false);
+            Some(tok.end)
+        }
+    }
+
+    /// Case of the year noun written as "г." after a month or a quarter ("11 нояб. 2026 г." -> genitive).
+    fn year_case_for_abbr(&mut self, i: usize, gov: Option<&Prep>) -> Case {
+        if self.prev_word_matches_dot(i, year_follows_word) { Case::Gen } else { year_abbr_case(gov) }
+    }
+
+    /// Numerals before nouns that only exist in the plural ("сутки"): "одни сутки", "двое суток".
+    fn write_tantum(&mut self, tok: &NumTok, case: Case, lemma: &str) -> bool {
+        if lemma != "сутки" || tok.frac.is_some() {
+            return false;
+        }
+        let Ok(n) = tok.int.as_str().parse::<u64>() else { return false };
+        match (n, case) {
+            (1, Case::Nom | Case::Acc) => self.tmp.push_str("одни"),
+            (1, Case::Gen | Case::Prep) => self.tmp.push_str("одних"),
+            (2..=4, Case::Nom | Case::Acc) => self.tmp.push_str(numerals::collective(n).unwrap_or("")),
+            _ => return false,
+        }
+        true
+    }
+
+    /// "3/1" (not a fraction) -> "три дробь один".
+    fn try_slash_pair(&mut self, i: usize, tok: &NumTok) -> Option<usize> {
+        let b = self.b;
+        let text = self.text;
+        if b.get(tok.end) != Some(&b'/') || !b.get(tok.end + 1).is_some_and(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let first = tok.int.as_str();
+        if first.len() > 4 || (first.len() > 1 && first.starts_with('0')) || prev_char(text, i) == Some('/') {
+            return None;
+        }
+        let s2 = tok.end + 1;
+        let mut e2 = s2;
+        while e2 < b.len() && b[e2].is_ascii_digit() {
+            e2 += 1;
+        }
+        if e2 - s2 > 4 || (e2 - s2 > 1 && b[s2] == b'0') {
+            return None;
+        }
+        // a longer chain "1/2/2026" or a decimal "3/4.5" is not a pair
+        if matches!(b.get(e2), Some(b'/') | Some(b'.') | Some(b',')) && b.get(e2 + 1).is_some_and(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let omit = self.opts.omit_one_thousand;
+        self.tmp.clear();
+        numerals::cardinal_digits(&mut self.tmp, first, Case::Nom, Gender::M, omit);
+        self.tmp.push_str(" дробь ");
+        numerals::cardinal_digits(&mut self.tmp, &text[s2..e2], Case::Nom, Gender::M, omit);
+        self.emit(Rule::Cardinal, i, e2, false);
+        Some(e2)
+    }
+
+    /// Document numbers after "№" / "N": "№ 18-ТС/2025" -> "номер восемнадцать тэ эс слэш две тысячи двадцать пять".
+    /// A plain "№ 5" is left to the address-number rule.
+    pub(crate) fn try_number_sign(&mut self, i: usize, sign_len: usize, latin: bool) -> Option<usize> {
+        let text = self.text;
+        let b = self.b;
+        if latin && (prev_char(text, i).is_some_and(|c| !is_word_space(c)) || char_at(text, i + sign_len).is_some_and(is_letter)) {
+            return None;
+        }
+        let p = i + sign_len + sep_len_at(b, i + sign_len);
+        if !b.get(p).is_some_and(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        // the token: digits, letters, '/', '-', '_' and '.' between alphanumerics
+        let mut q = p;
+        while let Some(c) = char_at(text, q) {
+            let ok = c.is_ascii_digit()
+                || is_letter(c)
+                || matches!(c, '/' | '-' | '_')
+                || (c == '.' && char_at(text, q + 1).is_some_and(|d| d.is_alphanumeric()));
+            if !ok {
+                break;
+            }
+            q += c.len_utf8();
+        }
+        while q > p && matches!(b[q - 1], b'/' | b'-' | b'_' | b'.') {
+            q -= 1;
+        }
+        let token = &text[p..q];
+        if !latin && token.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let omit = self.opts.omit_one_thousand;
+        self.tmp.clear();
+        self.tmp.push_str("номер");
+        let mut it = token.char_indices().peekable();
+        while let Some((off, c)) = it.next() {
+            self.tmp.push(' ');
+            if c.is_ascii_digit() {
+                let mut e = off + 1;
+                while let Some(&(o2, c2)) = it.peek() {
+                    if c2.is_ascii_digit() {
+                        e = o2 + 1;
+                        it.next();
+                    } else {
+                        break;
+                    }
+                }
+                let digits = &token[off..e];
+                if digits.len() <= 4 && !(digits.len() > 1 && digits.starts_with('0')) {
+                    numerals::cardinal_digits(&mut self.tmp, digits, Case::Nom, Gender::M, omit);
+                } else {
+                    numerals::spell_digits(&mut self.tmp, digits);
+                }
+            } else if is_letter(c) {
+                let lc = c.to_lowercase().next().unwrap_or(c);
+                let name = if is_cyr(c) { cyr_letter_name(lc) } else { latin_letter_name_addr(c) };
+                self.tmp.push_str(name.unwrap_or(""));
+            } else {
+                self.tmp.push_str(match c {
+                    '/' => "слэш",
+                    '.' => "точка",
+                    '_' => "нижнее подчёркивание",
+                    _ => "",
+                });
+            }
+        }
+        // collapse the double spaces left by silent separators
+        while self.tmp.contains("  ") {
+            self.tmp = self.tmp.replace("  ", " ");
+        }
+        let trimmed = self.tmp.trim_end().len();
+        self.tmp.truncate(trimmed);
+        self.emit(Rule::Symbol, i, q, false);
+        Some(q)
+    }
+
+    /// If a range "5-10" / "5–10" continues after `end`, returns the end of its second number.
+    fn range_tail(&self, end: usize) -> usize {
+        let b = self.b;
+        let dash = match char_at(self.text, end) {
+            Some(c) if matches!(c, '-' | '–' | '—') => c.len_utf8(),
+            _ => return end,
+        };
+        let mut q = end + dash;
+        if !b.get(q).is_some_and(|c| c.is_ascii_digit()) {
+            return end;
+        }
+        while q < b.len() && b[q].is_ascii_digit() {
+            q += 1;
+        }
+        q
+    }
+
+    /// "2-комнатная" -> "двухкомнатная", "5-этажный" -> "пятиэтажный", "50-летие" -> "пятидесятилетие".
+    fn try_compound(&mut self, i: usize, tok: &NumTok) -> Option<usize> {
+        let text = self.text;
+        if self.b.get(tok.end) != Some(&b'-') {
+            return None;
+        }
+        let ws = tok.end + 1;
+        let we = read_cyr_word(text, ws);
+        let w = &text[ws..we];
+        if w.chars().count() < 4 || w.contains(['-', '\u{2011}']) || !w.chars().all(|c| matches!(c, 'а'..='я' | 'ё')) {
+            return None;
+        }
+        if char_at(text, we).is_some_and(is_letter) {
+            return None;
+        }
+        let n: u32 = tok.int.as_str().parse().ok()?;
+        if n == 0 || n >= 1000 {
+            return None;
+        }
+        self.tmp.clear();
+        numerals::compound_prefix(n, &mut self.tmp);
+        self.tmp.push_str(w);
+        self.emit(Rule::Cardinal, i, we, false);
+        Some(we)
+    }
+
+    /// Composite units: "100 км/ч" -> "... километров в час", "5 руб./кВт·ч" -> "... рублей за киловатт-час".
+    /// `end` points right after the first unit (and its dot); on success it moves past the second one.
+    fn append_per_unit(&mut self, first: Cat, end: &mut usize) {
+        if self.b.get(*end) != Some(&b'/') {
+            return;
+        }
+        let Some(u2) = self.right_unit(*end + 1, false) else { return };
+        let n2 = &self.lex.nouns[u2.entry as usize];
+        let prep = if n2.cat == Cat::Time {
+            "в"
+        } else if first == Cat::Money {
+            "за"
+        } else {
+            "на"
+        };
+        self.tmp.push(' ');
+        self.tmp.push_str(prep);
+        self.tmp.push(' ');
+        self.tmp.push_str(n2.sg[Case::Acc.idx()]);
+        *end = if u2.abbr { self.dot_end(u2.end, u2.has_dot) } else { u2.end };
+    }
+
+    /// A currency sign in front of the amount: "$5", "€100,50".
+    pub(crate) fn try_currency_prefix(&mut self, i: usize, sym_len: usize, entry: u32) -> Option<usize> {
+        if prev_char(self.text, i).is_some_and(|c| c.is_alphanumeric()) {
+            return None;
+        }
+        let tok = self.scan_number(i + sym_len, true)?;
+        if tok.int.len() == 0 {
+            return None;
+        }
+        let lex = self.lex;
+        let omit = self.opts.omit_one_thousand;
+        let noun = &lex.nouns[entry as usize];
+        let int = tok.int.as_str();
+        let sub_val = match tok.frac {
+            Some((fs, fe)) if fe - fs <= 2 => {
+                let f: u64 = self.text[fs..fe].parse().ok()?;
+                Some(if fe - fs == 1 { f * 10 } else { f })
+            }
+            Some(_) => return None,
+            None => None,
+        };
+        let gov = self.governor(i);
+        let case = resolve_case(gov, FormMask::default());
+        let mut end = tok.end;
+        // "$5 млн" -> "пять миллионов долларов"
+        if let Some(u2) = self.right_unit(end, false) {
+            let sn = &lex.nouns[u2.entry as usize];
+            if sn.cat == Cat::Scale && u2.abbr && sub_val.is_none() {
+                self.tmp.clear();
+                numerals::cardinal_digits(&mut self.tmp, int, case, sn.gender, omit);
+                self.tmp.push(' ');
+                self.tmp.push_str(sn.count_form(quant_of(int), case));
+                self.tmp.push(' ');
+                self.tmp.push_str(noun.pl[1]);
+                end = self.dot_end(u2.end, u2.has_dot);
+                self.emit(Rule::Money, i, end, false);
+                return Some(end);
+            }
+        }
+        self.write_money(int, sub_val, entry, noun.gender, case);
+        self.emit(Rule::Money, i, end, false);
+        Some(end)
+    }
+
+    /// Is a month name (or "по|до|и <number> <month>") right after `p`?
+    fn month_or_chain_after(&mut self, p: usize) -> bool {
+        let text = self.text;
+        let b = self.b;
+        let Some((s, e)) = next_word_span(text, p) else { return false };
+        lowercase_into(&mut self.lower, &text[s..e]);
+        if month_index(&self.lower).is_some() {
+            return true;
+        }
+        if matches!(self.lower.as_str(), "по" | "до" | "и") {
+            let mut q = e + sep_len_at(b, e);
+            let ds = q;
+            while q < b.len() && b[q].is_ascii_digit() {
+                q += 1;
+            }
+            if q == ds || q - ds > 2 {
+                return false;
+            }
+            let Some((s2, e2)) = next_word_span(text, q) else { return false };
+            lowercase_into(&mut self.lower, &text[s2..e2]);
+            return month_index(&self.lower).is_some() || matches!(self.lower.as_str(), "число" | "числа");
+        }
+        false
+    }
+
+    /// "5-й", "15-го", "40-е годы", "в 90-х".
+    fn try_ord_suffix(&mut self, i: usize, tok: &NumTok, gov: Option<&'static Prep>) -> Option<usize> {
+        let text = self.text;
+        if self.b.get(tok.end) != Some(&b'-') {
+            return None;
+        }
+        let ss = tok.end + 1;
+        let mut se = ss;
+        while let Some(c) = char_at(text, se) {
+            if matches!(c, 'а'..='я' | 'ё') && se - ss < 6 {
+                se += c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if se == ss || char_at(text, se).is_some_and(is_letter) {
+            return None;
+        }
+        let suffix = &text[ss..se];
+        let noun = self.right_noun(se, Quant::One);
+        let omit = self.opts.omit_one_thousand;
+        let n_val = tok.int.as_str().parse::<u64>().ok();
+
+        // "5-ти дней", "3-х рабочих дней" are cardinals in the genitive (the "-х" of "в 90-х годах" is an ordinal);
+        // "2-е суток" is the collective "двое суток"
+        let lex = self.lex;
+        let is_sutki = noun.entry.is_some_and(|e| lex.nouns[e as usize].lemma == "сутки");
+        let prep_gov = gov.is_some_and(|p| p.primary == Case::Prep || p.alt == Some(Case::Prep));
+        let genitive_plural_noun = noun.mask.has(true, Case::Gen) && !noun.mask.has(true, Case::Prep);
+        let small = n_val.is_some_and(|n| (1..=20).contains(&n));
+        if suffix == "е" && is_sutki {
+            if let Some(w) = n_val.and_then(numerals::collective) {
+                self.tmp.clear();
+                self.tmp.push_str(w);
+                self.emit(Rule::Cardinal, i, se, false);
+                return Some(se);
+            }
+        }
+        if (suffix == "ти" && small) || (suffix == "х" && small && genitive_plural_noun && !prep_gov) {
+            let case = match resolve_case(gov, noun.mask) {
+                Case::Nom | Case::Acc => Case::Gen,
+                c => c,
+            };
+            self.tmp.clear();
+            numerals::cardinal_digits(&mut self.tmp, tok.int.as_str(), case, noun.gender, omit);
+            self.emit(Rule::Cardinal, i, se, false);
+            return Some(se);
+        }
+
+        let plural = noun.mask.has_plural() && !noun.mask.has_singular();
+        let noun_gender = noun.entry.map(|_| noun.gender);
+        let (case, gender, plural) = decode_ord_suffix(suffix, gov, noun_gender, plural)?;
+        self.tmp.clear();
+        numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), case, gender, plural, omit);
+        self.emit(Rule::Ordinal, i, se, false);
+        Some(se)
+    }
+
+    /// Numbers that are address elements: "д. 5", "кв.12", "д 2б", "№ 7", "д.5/2".
+    fn number_after_head(&mut self, i: usize, tok: &NumTok) -> Option<usize> {
+        if tok.frac.is_some() && !self.head_doc {
+            return None;
+        }
+        let text = self.text;
+        let b = self.b;
+        let omit = self.opts.omit_one_thousand;
+        let mut end = tok.end;
+
+        // street names: "ул. 8 Марта" -> "улица восьмого Марта", "пл. 40 лет Октября" -> "площадь сорока лет Октября"
+        if !self.head_doc {
+            if let Some((s, e)) = next_word_span(text, tok.end) {
+                lowercase_into(&mut self.lower, &text[s..e]);
+                if tok.int.len() <= 2 && month_index(&self.lower).is_some() {
+                    self.tmp.clear();
+                    numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), Case::Gen, Gender::N, false, omit);
+                    self.emit(Rule::Address, i, tok.end, false);
+                    return Some(tok.end);
+                }
+                if self.opts.street_numerals_genitive {
+                    // "40 лет Октября", "26 Бакинских Комиссаров": the number is part of a genitive name
+                    let is_let = self.lower == "лет";
+                    let is_plural_adjective = self.lower.ends_with("ых") || self.lower.ends_with("их");
+                    let capital_after_let =
+                        is_let && next_word_span(text, e).is_some_and(|(s2, _)| text[s2..].chars().next().is_some_and(is_cyr_upper));
+                    let capital_adjective = is_plural_adjective && text[s..].chars().next().is_some_and(is_cyr_upper);
+                    if capital_after_let || capital_adjective {
+                        self.tmp.clear();
+                        numerals::cardinal_digits(&mut self.tmp, tok.int.as_str(), Case::Gen, Gender::M, omit);
+                        self.emit(Rule::Address, i, tok.end, false);
+                        return Some(tok.end);
+                    }
+                }
+            }
+        }
+
+        self.tmp.clear();
+        if self.head_doc {
+            // hierarchical numbers: "п. 3.2.1" -> "пункт три точка два точка один"
+            let mut q = i;
+            loop {
+                let ds = q;
+                while q < b.len() && b[q].is_ascii_digit() {
+                    q += 1;
+                }
+                if q == ds || q - ds > 19 {
+                    return None;
+                }
+                if ds > i {
+                    self.tmp.push_str(" точка ");
+                }
+                numerals::cardinal_digits(&mut self.tmp, &text[ds..q], Case::Nom, Gender::M, omit);
+                if b.get(q) == Some(&b'.') && b.get(q + 1).is_some_and(|c| c.is_ascii_digit()) {
+                    q += 1;
+                } else {
+                    break;
+                }
+            }
+            end = q;
+        } else {
+            numerals::cardinal_digits(&mut self.tmp, tok.int.as_str(), Case::Nom, Gender::M, omit);
+        }
+        // house letter glued to the number: "35А", "2б"
+        if let Some(c) = char_at(text, end) {
+            if is_letter(c) && !char_at(text, end + c.len_utf8()).is_some_and(is_letter) {
+                let name = if is_cyr(c) { cyr_letter_name(c.to_lowercase().next().unwrap_or(c)) } else { latin_letter_name_addr(c) };
+                if let Some(name) = name {
+                    self.tmp.push(' ');
+                    self.tmp.push_str(name);
+                    end += c.len_utf8();
+                }
+            }
+        }
+        // "5/2" -> "пять дробь два"
+        if b.get(end) == Some(&b'/') && b.get(end + 1).is_some_and(|d| d.is_ascii_digit()) {
+            let mut q = end + 1;
+            while q < b.len() && b[q].is_ascii_digit() {
+                q += 1;
+            }
+            self.tmp.push_str(" дробь ");
+            numerals::cardinal_digits(&mut self.tmp, &text[end + 1..q], Case::Nom, Gender::M, omit);
+            end = q;
+        }
+        self.emit(Rule::Address, i, end, false);
+        Some(end)
+    }
+}

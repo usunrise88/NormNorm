@@ -1,0 +1,10 @@
+[package]
+name = "normnorm"
+description = "Russian text normalizer for TTS: numbers, dates, money, addresses, abbreviations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Intentionally empty: the core is dependency-free (std only).

@@ -1,0 +1,14 @@
+[package]
+name = "normnorm-cli"
+description = "Command line interface for NormNorm, a Russian text normalizer for TTS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "normnorm"
+path = "src/main.rs"
+
+[dependencies]
+normnorm = { path = "../normnorm" }
