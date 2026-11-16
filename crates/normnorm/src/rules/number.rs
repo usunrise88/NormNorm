@@ -1,7 +1,7 @@
 //! Numbers: the context-sensitive core. A number is read as a cardinal, ordinal,
 //! decimal, amount of money, measure, year or day depending on its neighbours.
 
-use crate::engine::{Engine, Rule, ordinal_case, resolve_case};
+use crate::engine::{Engine, PREP_DO, PREP_NOM, Rule, ordinal_case, resolve_case};
 use crate::grammar::{Case, FormMask, Gender};
 use crate::lexicon::{Cat, Prep};
 use crate::numerals::{self, Quant, quant};
@@ -88,6 +88,23 @@ pub(crate) fn year_abbr_case(gov: Option<&Prep>) -> Case {
     }
 }
 
+/// Does an unknown lower-case word look like a genitive plural ("пицц", "стульев", "ножей")?
+/// A zero ending after a consonant or "-ов/-ев/-ёв/-ей" is enough; adjectives and nouns in other forms do not match.
+fn looks_like_genitive_plural(w: &str) -> bool {
+    let mut chars = w.chars();
+    if w.chars().count() < 4
+        || !chars.next().is_some_and(|c| matches!(c, 'а'..='я' | 'ё'))
+        || !w.chars().all(|c| matches!(c, 'а'..='я' | 'ё'))
+    {
+        return false;
+    }
+    w.ends_with("ов")
+        || w.ends_with("ев")
+        || w.ends_with("ёв")
+        || w.ends_with("ей")
+        || !w.ends_with(['а', 'е', 'ё', 'и', 'о', 'у', 'ы', 'э', 'ю', 'я', 'ь', 'ъ', 'й'])
+}
+
 /// Reads "-й", "-го", "-х", ... after a digit string.
 fn decode_ord_suffix(s: &str, gov: Option<&Prep>, noun_gender: Option<Gender>, plural: bool) -> Option<(Case, Gender, bool)> {
     use Case::*;
@@ -156,6 +173,12 @@ fn scan_unit_run(text: &str, p: usize) -> usize {
 
 impl<'t> Engine<'t> {
     pub(crate) fn rule_digits(&mut self, i: usize) -> Option<usize> {
+        if let Some(e) = self.version_number_end(i) {
+            return Some(e);
+        }
+        if let Some(e) = self.try_digit_groups(i) {
+            return Some(e);
+        }
         if let Some(e) = self.try_phone(i) {
             return Some(e);
         }
@@ -171,7 +194,37 @@ impl<'t> Engine<'t> {
         if let Some(e) = self.try_year_range(i) {
             return Some(e);
         }
+        // "123-45-67" without a phone context, "1-2-3": an identifier, left as written
+        if let Some(e) = self.hyphen_chain_end(i) {
+            return Some(e);
+        }
         self.try_number(i)
+    }
+
+    /// The end of a chain of three or more numbers joined by hyphens, if one starts at `i`.
+    fn hyphen_chain_end(&self, i: usize) -> Option<usize> {
+        let b = self.b;
+        if prev_char(self.text, i).is_some_and(|c| c.is_alphanumeric() || c == '-') {
+            return None;
+        }
+        let mut q = i;
+        let mut count = 0;
+        loop {
+            let s = q;
+            while q < b.len() && b[q].is_ascii_digit() {
+                q += 1;
+            }
+            if q == s {
+                return None;
+            }
+            count += 1;
+            if b.get(q) == Some(&b'-') && b.get(q + 1).is_some_and(|c| c.is_ascii_digit()) {
+                q += 1;
+            } else {
+                break;
+            }
+        }
+        if count >= 3 { Some(q) } else { None }
     }
 
     pub(crate) fn scan_number(&self, i: usize, allow_group: bool) -> Option<NumTok> {
@@ -265,6 +318,11 @@ impl<'t> Engine<'t> {
                     found = Some((lex.kop, true, FormMask::default()));
                 }
             }
+            // "384 с." (страницы): abbreviations that are only units when written with a dot
+            if found.is_none() && !symbol && b.get(end) == Some(&b'.') {
+                let key = format!("{run}.");
+                found = lex.unit_abbr.get(key.as_str()).map(|&idx| (idx, true, FormMask::default()));
+            }
             if let Some((entry, abbr, mask)) = found {
                 return Some(UnitTok { entry, end, has_dot: b.get(end) == Some(&b'.'), abbr, mask, is_g: run == "г" });
             }
@@ -322,6 +380,9 @@ impl<'t> Engine<'t> {
             if let Some(e) = self.try_slash_pair(i, &tok) {
                 return Some(e);
             }
+            if let Some(e) = self.try_numeric_range(i, &tok, gov) {
+                return Some(e);
+            }
         }
 
         // 2. number + unit / currency / counted noun
@@ -333,17 +394,32 @@ impl<'t> Engine<'t> {
 
         // 3. day before a month: "30 февраля", "с 1 по 5 марта"
         if !has_frac && int_val.is_some_and(|v| (1..=31).contains(&v)) && self.month_or_chain_after(tok.end) {
-            let case = resolve_case(gov, FormMask::default());
+            let has_year = self.year_after_month(tok.end);
+            let case = self.date_case(i, gov, has_year);
             self.tmp.clear();
             numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), case, Gender::N, false, omit);
             self.emit(Rule::Date, i, tok.end, false);
             return Some(tok.end);
         }
 
-        // 4. year after a month: "30 февраля 2027"
+        // 4. year after a month or a quarter: "30 февраля 2027", "в мае 2010" -> "... две тысячи десятого года"
         if !has_frac && tok.int.len() == 4 && matches!(int_val, Some(1000..=2999)) && self.prev_word_matches_dot(i, year_follows_word) {
             self.tmp.clear();
-            numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), Case::Gen, Gender::M, false, omit);
+            numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), Case::Gen, Gender::M, false, numerals::YEAR_OMIT_ONE);
+            self.tmp.push_str(" года");
+            self.emit(Rule::Year, i, tok.end, false);
+            return Some(tok.end);
+        }
+
+        // 4c. a bare year after "в": "в 1511" -> "в тысяча пятьсот одиннадцатом"
+        if !has_frac
+            && tok.int.len() == 4
+            && matches!(int_val, Some(1000..=2999))
+            && gov.is_some_and(|g| g.word == "в")
+            && !next_nonspace_char(text, tok.end).is_some_and(is_letter)
+        {
+            self.tmp.clear();
+            numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), Case::Prep, Gender::M, false, numerals::YEAR_OMIT_ONE);
             self.emit(Rule::Year, i, tok.end, false);
             return Some(tok.end);
         }
@@ -352,7 +428,7 @@ impl<'t> Engine<'t> {
         if !has_frac && tok.int.len() == 4 && matches!(int_val, Some(1000..=2999)) && self.year_chain_after(tok.end) {
             let case = resolve_case(gov, FormMask::default());
             self.tmp.clear();
-            numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), case, Gender::M, false, omit);
+            numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), case, Gender::M, false, numerals::YEAR_OMIT_ONE);
             self.emit(Rule::Year, i, tok.end, false);
             return Some(tok.end);
         }
@@ -462,7 +538,7 @@ impl<'t> Engine<'t> {
             let year_noun = &lex.nouns[lex.year as usize];
             let case = if u.abbr { self.year_case_for_abbr(i, gov) } else { ordinal_case(gov, sg_mask(u.mask)) };
             self.tmp.clear();
-            numerals::ordinal_digits(&mut self.tmp, int, case, Gender::M, false, omit);
+            numerals::ordinal_digits(&mut self.tmp, int, case, Gender::M, false, numerals::YEAR_OMIT_ONE);
             let end = if u.abbr {
                 self.tmp.push(' ');
                 self.tmp.push_str(year_noun.sg[case.idx()]);
@@ -478,7 +554,7 @@ impl<'t> Engine<'t> {
             let year_noun = &lex.nouns[lex.year as usize];
             let case = self.year_case_for_abbr(i, gov);
             self.tmp.clear();
-            numerals::ordinal_digits(&mut self.tmp, int, case, Gender::M, false, omit);
+            numerals::ordinal_digits(&mut self.tmp, int, case, Gender::M, false, numerals::YEAR_OMIT_ONE);
             self.tmp.push(' ');
             self.tmp.push_str(year_noun.sg[case.idx()]);
             let end = self.dot_end(u.end, u.has_dot);
@@ -576,6 +652,64 @@ impl<'t> Engine<'t> {
         }
     }
 
+    /// Case of the day in a date. With a governor: its case. A full date (with a year) and a date after a word
+    /// ("было достигнуто 24 января") are adverbial: genitive. A date that opens a clause ("8 марта — праздник"): nominative.
+    pub(crate) fn date_case(&mut self, i: usize, gov: Option<&Prep>, has_year: bool) -> Case {
+        if gov.is_some() {
+            return resolve_case(gov, FormMask::default());
+        }
+        if has_year {
+            return Case::Gen;
+        }
+        let text = self.text;
+        let mut k = i;
+        while let Some(c) = prev_char(text, k) {
+            if is_word_space(c) {
+                k -= c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if prev_char(text, k).is_some_and(is_cyr) { Case::Gen } else { Case::Nom }
+    }
+
+    /// Is the month name that follows `p` itself followed by a year ("5 мая 2026")?
+    fn year_after_month(&mut self, p: usize) -> bool {
+        let text = self.text;
+        let b = self.b;
+        let Some((_, e)) = next_word_span(text, p) else { return false };
+        let q = e + sep_len_at(b, e);
+        let mut d = q;
+        while d < b.len() && b[d].is_ascii_digit() {
+            d += 1;
+        }
+        d - q == 4
+    }
+
+    /// "версия 1.10.12" is a version, not a date: leave it as is. Returns the end of the dotted number.
+    pub(crate) fn version_number_end(&mut self, i: usize) -> Option<usize> {
+        if !self.prev_word_matches(i, |w| {
+            matches!(w, "версия" | "версии" | "версию" | "версией" | "релиз" | "релиза" | "сборка" | "сборки" | "ver")
+        }) {
+            return None;
+        }
+        let b = self.b;
+        let mut q = i;
+        let mut dots = 0;
+        loop {
+            while q < b.len() && b[q].is_ascii_digit() {
+                q += 1;
+            }
+            if b.get(q) == Some(&b'.') && b.get(q + 1).is_some_and(|c| c.is_ascii_digit()) {
+                dots += 1;
+                q += 1;
+            } else {
+                break;
+            }
+        }
+        if dots >= 2 { Some(q) } else { None }
+    }
+
     /// Case of the year noun written as "г." after a month or a quarter ("11 нояб. 2026 г." -> genitive).
     fn year_case_for_abbr(&mut self, i: usize, gov: Option<&Prep>) -> Case {
         if self.prev_word_matches_dot(i, year_follows_word) { Case::Gen } else { year_abbr_case(gov) }
@@ -594,6 +728,93 @@ impl<'t> Engine<'t> {
             _ => return false,
         }
         true
+    }
+
+    /// Can the noun after the second number of a range stay as written next to "от N до M" (genitive plural, a unit,
+    /// or no noun at all)? Returns that and the gender of the noun.
+    fn range_noun_ok(&mut self, e2: usize, q: Quant) -> (bool, Gender) {
+        let lex = self.lex;
+        if let Some(u) = self.right_unit(e2, false) {
+            let noun = &lex.nouns[u.entry as usize];
+            return (u.abbr || u.mask.has(true, Case::Gen), noun.gender);
+        }
+        let n = self.right_noun(e2, q);
+        match n.entry {
+            Some(_) => (n.mask.has(true, Case::Gen), n.gender),
+            None => match next_word_span(self.text, e2) {
+                None => (true, Gender::M),
+                Some((s, e)) => {
+                    // an unknown word: a genitive plural does not end in a vowel typical of singular forms
+                    let ok = !matches!(self.text[s..e].chars().next_back(), Some('а' | 'я' | 'ы' | 'и' | 'е' | 'о' | 'ю'));
+                    (ok, n.gender)
+                }
+            },
+        }
+    }
+
+    /// "10–15" -> "от десяти до пятнадцати", "от 90 — 97%" -> "от девяноста до девяноста семи процентов",
+    /// a score "2-1" -> "два один". Ranges after another preposition keep the dash ("в течение пяти-десяти минут").
+    fn try_numeric_range(&mut self, i: usize, tok: &NumTok, gov: Option<&'static Prep>) -> Option<usize> {
+        let text = self.text;
+        let b = self.b;
+        if prev_char(text, i).is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '/' | '.' | ',')) {
+            return None;
+        }
+        let first = tok.int.as_str();
+        if first.len() > 3 || (first.len() > 1 && first.starts_with('0')) {
+            return None;
+        }
+        let mut p = tok.end + sep_len_at(b, tok.end);
+        let spaced = p > tok.end;
+        let dash = char_at(text, p).filter(|&c| is_dash(c))?;
+        // a hyphen must be glued to both numbers ("3-5"); spaced dashes are en/em dashes ("90 — 97")
+        if dash == '-' && spaced {
+            return None;
+        }
+        p += dash.len_utf8();
+        p += sep_len_at(b, p);
+        if dash == '-' && p != tok.end + 1 {
+            return None;
+        }
+        let s2 = p;
+        let mut e2 = s2;
+        while e2 < b.len() && b[e2].is_ascii_digit() {
+            e2 += 1;
+        }
+        if e2 == s2 || e2 - s2 > 3 || (e2 - s2 > 1 && b[s2] == b'0') {
+            return None;
+        }
+        // a longer chain ("1-2-3"), a decimal or a date is not a range
+        if matches!(b.get(e2), Some(b'-' | b'/' | b'.' | b',' | b':')) && b.get(e2 + 1).is_some_and(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let n1: u64 = first.parse().ok()?;
+        let n2: u64 = text[s2..e2].parse().ok()?;
+        let omit = self.opts.omit_one_thousand;
+        if n1 >= n2 {
+            // a score: both numbers are read as plain cardinals
+            self.tmp.clear();
+            numerals::cardinal(&mut self.tmp, n1, Case::Nom, Gender::M, omit);
+            self.forced_gov = Some((s2, &PREP_NOM));
+            self.emit(Rule::Cardinal, i, s2, false);
+            return Some(s2);
+        }
+        if !(gov.is_none() || gov.is_some_and(|g| g.word == "от")) {
+            return None;
+        }
+        let (ok, gender) = self.range_noun_ok(e2, quant(n2));
+        if !ok {
+            return None;
+        }
+        self.tmp.clear();
+        if gov.is_none() {
+            self.tmp.push_str("от ");
+        }
+        numerals::cardinal(&mut self.tmp, n1, Case::Gen, gender, omit);
+        self.tmp.push_str(" до");
+        self.forced_gov = Some((s2, &PREP_DO));
+        self.emit(Rule::Cardinal, i, s2, false);
+        Some(s2)
     }
 
     /// "3/1" (not a fraction) -> "три дробь один".
@@ -622,7 +843,8 @@ impl<'t> Engine<'t> {
         let omit = self.opts.omit_one_thousand;
         self.tmp.clear();
         numerals::cardinal_digits(&mut self.tmp, first, Case::Nom, Gender::M, omit);
-        self.tmp.push_str(" дробь ");
+        // "24/7" is "двадцать четыре на семь"
+        self.tmp.push_str(if first == "24" && &text[s2..e2] == "7" { " на " } else { " дробь " });
         numerals::cardinal_digits(&mut self.tmp, &text[s2..e2], Case::Nom, Gender::M, omit);
         self.emit(Rule::Cardinal, i, e2, false);
         Some(e2)
@@ -753,7 +975,24 @@ impl<'t> Engine<'t> {
         if self.b.get(*end) != Some(&b'/') {
             return;
         }
-        let Some(u2) = self.right_unit(*end + 1, false) else { return };
+        // "м/с", "Мбит/с.": a lone "с" after the slash is the second, never "с." (страница)
+        let p = *end + 1;
+        let u2 = if char_at(self.text, p) == Some('с') && !char_at(self.text, p + 2).is_some_and(is_letter) {
+            let e = p + 'с'.len_utf8();
+            UnitTok {
+                entry: self.lex.sec,
+                end: e,
+                has_dot: self.b.get(e) == Some(&b'.'),
+                abbr: true,
+                mask: FormMask::default(),
+                is_g: false,
+            }
+        } else {
+            match self.right_unit(p, false) {
+                Some(u) => u,
+                None => return,
+            }
+        };
         let n2 = &self.lex.nouns[u2.entry as usize];
         let prep = if n2.cat == Cat::Time {
             "в"
@@ -779,28 +1018,19 @@ impl<'t> Engine<'t> {
             return None;
         }
         let lex = self.lex;
-        let omit = self.opts.omit_one_thousand;
         let noun = &lex.nouns[entry as usize];
         let int = tok.int.as_str();
-        let sub_val = match tok.frac {
-            Some((fs, fe)) if fe - fs <= 2 => {
-                let f: u64 = self.text[fs..fe].parse().ok()?;
-                Some(if fe - fs == 1 { f * 10 } else { f })
-            }
-            Some(_) => return None,
-            None => None,
-        };
         let gov = self.governor(i);
         let case = resolve_case(gov, FormMask::default());
         let mut end = tok.end;
-        // "$5 млн" -> "пять миллионов долларов"
+        // "$5 млн" -> "пять миллионов долларов", "$4,5 млрд" -> "четыре целых пять десятых миллиарда долларов"
         if let Some(u2) = self.right_unit(end, false) {
             let sn = &lex.nouns[u2.entry as usize];
-            if sn.cat == Cat::Scale && u2.abbr && sub_val.is_none() {
+            if sn.cat == Cat::Scale && u2.abbr {
                 self.tmp.clear();
-                numerals::cardinal_digits(&mut self.tmp, int, case, sn.gender, omit);
+                self.write_number(&tok, case, sn.gender);
                 self.tmp.push(' ');
-                self.tmp.push_str(sn.count_form(quant_of(int), case));
+                self.tmp.push_str(if tok.frac.is_some() { sn.sg[1] } else { sn.count_form(quant_of(int), case) });
                 self.tmp.push(' ');
                 self.tmp.push_str(noun.pl[1]);
                 end = self.dot_end(u2.end, u2.has_dot);
@@ -808,6 +1038,14 @@ impl<'t> Engine<'t> {
                 return Some(end);
             }
         }
+        let sub_val = match tok.frac {
+            Some((fs, fe)) if fe - fs <= 2 && lex.sub_unit(entry).is_some() => {
+                let f: u64 = self.text[fs..fe].parse().ok()?;
+                Some(if fe - fs == 1 { f * 10 } else { f })
+            }
+            Some(_) => return None,
+            None => None,
+        };
         self.write_money(int, sub_val, entry, noun.gender, case);
         self.emit(Rule::Money, i, end, false);
         Some(end)
@@ -865,9 +1103,10 @@ impl<'t> Engine<'t> {
         // "2-е суток" is the collective "двое суток"
         let lex = self.lex;
         let is_sutki = noun.entry.is_some_and(|e| lex.nouns[e as usize].lemma == "сутки");
-        let prep_gov = gov.is_some_and(|p| p.primary == Case::Prep || p.alt == Some(Case::Prep));
-        let genitive_plural_noun = noun.mask.has(true, Case::Gen) && !noun.mask.has(true, Case::Prep);
-        let small = n_val.is_some_and(|n| (1..=20).contains(&n));
+        // "в 4-х томах" counts (cardinal); "в 90-х годах" names a decade (ordinal)
+        let plural_noun = noun.mask.has_plural() && !noun.mask.has_singular();
+        let decade = n_val.is_some_and(|n| n >= 10 && n % 10 == 0);
+        let countable = n_val.is_some_and(|n| (1..=100).contains(&n));
         if suffix == "е" && is_sutki {
             if let Some(w) = n_val.and_then(numerals::collective) {
                 self.tmp.clear();
@@ -876,7 +1115,10 @@ impl<'t> Engine<'t> {
                 return Some(se);
             }
         }
-        if (suffix == "ти" && small) || (suffix == "х" && small && genitive_plural_noun && !prep_gov) {
+        // "2-х пицц": an unknown noun that looks like a genitive plural is counted too
+        let gen_plural_guess =
+            suffix == "х" && noun.entry.is_none() && next_word_span(text, se).is_some_and(|(s, e)| looks_like_genitive_plural(&text[s..e]));
+        if (suffix == "ти" && countable) || (suffix == "х" && countable && (plural_noun || gen_plural_guess) && !decade) {
             let case = match resolve_case(gov, noun.mask) {
                 Case::Nom | Case::Acc => Case::Gen,
                 c => c,
@@ -887,9 +1129,15 @@ impl<'t> Engine<'t> {
             return Some(se);
         }
 
-        let plural = noun.mask.has_plural() && !noun.mask.has_singular();
         let noun_gender = noun.entry.map(|_| noun.gender);
-        let (case, gender, plural) = decode_ord_suffix(suffix, gov, noun_gender, plural)?;
+        let (mut case, mut gender, plural) = decode_ord_suffix(suffix, gov, noun_gender, plural_noun)?;
+        // "в 3-й главе": the short "-й" also stands for the feminine oblique "-ой": the known noun decides
+        if suffix == "й" && !plural && noun.entry.is_some() && noun.mask.has_singular() {
+            gender = noun.gender;
+            case = ordinal_case(gov, sg_mask(noun.mask));
+        }
+        // "1930-х", "1961-м": a four-digit ordinal in the range of years reads like a year ("тысяча девятьсот тридцатых")
+        let omit = omit || (tok.int.len() == 4 && matches!(n_val, Some(1000..=2999)));
         self.tmp.clear();
         numerals::ordinal_digits(&mut self.tmp, tok.int.as_str(), case, gender, plural, omit);
         self.emit(Rule::Ordinal, i, se, false);
@@ -956,6 +1204,9 @@ impl<'t> Engine<'t> {
                 }
             }
             end = q;
+        } else if tok.int.len() >= 9 {
+            // registration numbers ("ОГРН № 1027700132195") are spelled digit by digit
+            numerals::spell_digits(&mut self.tmp, tok.int.as_str());
         } else {
             numerals::cardinal_digits(&mut self.tmp, tok.int.as_str(), Case::Nom, Gender::M, omit);
         }

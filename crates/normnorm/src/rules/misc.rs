@@ -15,10 +15,6 @@ fn digit_run(b: &[u8], p: usize) -> usize {
     q
 }
 
-fn is_dash(c: char) -> bool {
-    matches!(c, '-' | '–' | '—')
-}
-
 fn roman_char(c: char) -> Option<(char, u32)> {
     Some(match c {
         'I' | 'І' => ('I', 1),
@@ -172,49 +168,79 @@ impl<'t> Engine<'t> {
         if e1 - i != 4 {
             return None;
         }
-        let dash = char_at(text, e1).filter(|&c| is_dash(c))?;
-        let s2 = e1 + dash.len_utf8();
+        // the dash may have a space on either side: "1738 -1741", "2001 —2003", "1824 — 1910"
+        let mut p = e1 + sep_len_at(b, e1);
+        let dash = char_at(text, p).filter(|&c| is_dash(c))?;
+        p += dash.len_utf8();
+        p += sep_len_at(b, p);
+        let s2 = p;
         let e2 = digit_run(b, s2);
-        if e2 - s2 != 4 {
-            return None;
-        }
         let y1: u64 = text[i..e1].parse().ok()?;
-        let y2: u64 = text[s2..e2].parse().ok()?;
-        if !(1000..=2999).contains(&y1) || !(1000..=2999).contains(&y2) || y1 >= y2 {
+        let y2: u64 = match e2 - s2 {
+            4 => text[s2..e2].parse().ok()?,
+            // "1997 -98": the short second year takes the century of the first
+            2 => y1 / 100 * 100 + text[s2..e2].parse::<u64>().ok()?,
+            _ => return None,
+        };
+        if !(1000..=2999).contains(&y1) || !(1000..=2999).contains(&y2) || y1 >= y2 || y2 - y1 >= 100 {
             return None;
         }
-        // marker: "гг." or a plural form of "год"
-        let (s, we) = next_word_span(text, e2)?;
-        lowercase_into(&mut self.lower, &text[s..we]);
+        // a longer chain "2001-2003-2005" or a decimal is not a range
+        if matches!(b.get(e2), Some(b'-') | Some(b'.') | Some(b',')) && b.get(e2 + 1).is_some_and(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        // marker: "гг." or a plural form of "год" (optional)
         let lex = self.lex;
         let year = &lex.nouns[lex.year as usize];
-        // decide on the marker first: `governor` reuses the `lower` scratch buffer
-        let is_abbr = self.lower == "гг";
-        let mask = if is_abbr {
-            FormMask::default()
-        } else {
-            let fi = lex.forms.get(self.lower.as_str())?;
-            if lex.nouns[fi.entry as usize].lemma != "год" || !fi.mask.has_plural() || fi.mask.has_singular() {
-                return None;
+        let mut is_abbr = false;
+        let mut mask = FormMask::default();
+        let mut we = e2;
+        let mut marker = false;
+        if let Some((s, e)) = next_word_span(text, e2) {
+            lowercase_into(&mut self.lower, &text[s..e]);
+            if self.lower == "гг" {
+                is_abbr = true;
+                marker = true;
+                we = e;
+            } else if let Some(fi) = lex.forms.get(self.lower.as_str()) {
+                if lex.nouns[fi.entry as usize].lemma == "год" && fi.mask.has_plural() && !fi.mask.has_singular() {
+                    mask = fi.mask;
+                    marker = true;
+                }
             }
-            fi.mask
-        };
+        }
+        // "2000-2005 руб." is a range of amounts, not of years
+        if !marker && self.right_unit(e2, false).is_some() {
+            return None;
+        }
         let gov = self.governor(i);
-        let omit = self.opts.omit_one_thousand;
-        let (case, abbr_end) =
-            if is_abbr { (year_abbr_case(gov), Some(self.dot_end(we, b.get(we) == Some(&b'.')))) } else { (ordinal_case(gov, mask), None) };
+        let case = if is_abbr {
+            year_abbr_case(gov)
+        } else if marker {
+            ordinal_case(gov, mask)
+        } else if gov.is_some() {
+            year_abbr_case(gov)
+        } else {
+            Case::Nom
+        };
         self.tmp.clear();
-        numerals::ordinal(&mut self.tmp, y1, case, Gender::M, false, omit);
-        self.tmp.push_str(&text[e1..s2]);
-        numerals::ordinal(&mut self.tmp, y2, case, Gender::M, false, omit);
-        let end = match abbr_end {
-            Some(end) => {
-                self.tmp.push(' ');
-                // "годов" rather than the counting form "лет"
-                self.tmp.push_str(if case == Case::Gen { "годов" } else { year.pl[case.idx()] });
-                end
-            }
-            None => e2,
+        if marker || gov.is_some() {
+            numerals::ordinal(&mut self.tmp, y1, case, Gender::M, false, numerals::YEAR_OMIT_ONE);
+            self.tmp.push_str(" — ");
+            numerals::ordinal(&mut self.tmp, y2, case, Gender::M, false, numerals::YEAR_OMIT_ONE);
+        } else {
+            // "1914-1918": plain numbers
+            numerals::cardinal(&mut self.tmp, y1, Case::Nom, Gender::M, numerals::YEAR_OMIT_ONE);
+            self.tmp.push_str(" — ");
+            numerals::cardinal(&mut self.tmp, y2, Case::Nom, Gender::M, numerals::YEAR_OMIT_ONE);
+        }
+        let end = if is_abbr {
+            self.tmp.push(' ');
+            // "годов" rather than the counting form "лет"
+            self.tmp.push_str(if case == Case::Gen { "годов" } else { year.pl[case.idx()] });
+            self.dot_end(we, b.get(we) == Some(&b'.'))
+        } else {
+            e2
         };
         self.emit(Rule::Year, i, end, false);
         Some(end)
@@ -271,7 +297,8 @@ impl<'t> Engine<'t> {
             let vek = &lex.nouns[lex.forms.get(unit_lemma)?.entry as usize];
             let (case, stop) = match &m {
                 Marker::Abbr { end: me, .. } => (year_abbr_case(gov), *me),
-                Marker::Word { mask, end: me } => (ordinal_case(gov, *mask), *me),
+                // "XX века": the form is genitive singular (not the nominative plural): prefer the singular reading
+                Marker::Word { mask, end: me } => (ordinal_case(gov, if mask.has_singular() { sg_mask(*mask) } else { *mask }), *me),
             };
             self.tmp.clear();
             numerals::ordinal(&mut self.tmp, vals[0] as u64, case, Gender::M, false, omit);

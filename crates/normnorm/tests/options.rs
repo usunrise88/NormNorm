@@ -10,7 +10,10 @@ fn with(f: impl FnOnce(&mut Options)) -> Normalizer {
 
 #[test]
 fn omit_one_thousand() {
-    assert_eq!(Normalizer::new().normalize("в 1753 году"), "в одна тысяча семьсот пятьдесят третьем году");
+    // an amount keeps "одна тысяча" by default, a year never has it: "в тысяча семьсот пятьдесят третьем году"
+    assert_eq!(Normalizer::new().normalize("1753 руб."), "одна тысяча семьсот пятьдесят три рубля.");
+    assert_eq!(Normalizer::new().normalize("в 1753 году"), "в тысяча семьсот пятьдесят третьем году");
+    assert_eq!(Normalizer::new().normalize("1914-1918"), "тысяча девятьсот четырнадцать — тысяча девятьсот восемнадцать");
     let n = with(|o| o.omit_one_thousand = true);
     assert_eq!(n.normalize("в 1753 году"), "в тысяча семьсот пятьдесят третьем году");
     assert_eq!(n.normalize("1753 руб."), "тысяча семьсот пятьдесят три рубля.");
@@ -45,8 +48,10 @@ fn yo_and_acronyms() {
 
 #[test]
 fn phone_pauses() {
-    assert_eq!(Normalizer::new().normalize("23-04-21"), "двадцать три, ноль четыре, двадцать один");
-    assert_eq!(with(|o| o.phone_pauses = false).normalize("23-04-21"), "двадцать три ноль четыре двадцать один");
+    // a bare local number is a phone number only where the text says so
+    assert_eq!(Normalizer::new().normalize("по номеру 23-04-21"), "по номеру двадцать три, ноль четыре, двадцать один");
+    assert_eq!(with(|o| o.phone_pauses = false).normalize("по номеру 23-04-21"), "по номеру двадцать три ноль четыре двадцать один");
+    assert_eq!(Normalizer::new().normalize("123-45-67"), "123-45-67");
 }
 
 #[test]

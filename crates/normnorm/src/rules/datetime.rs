@@ -28,13 +28,20 @@ impl<'t> Engine<'t> {
             }
         }
         let e1 = digit_run(b, i);
-        let (day, month, year, end): (u32, u32, Option<u32>, usize) = if e1 - i <= 2 && b.get(e1) == Some(&b'.') {
+        let sep = b.get(e1).copied();
+        let mut two_digit_year = false;
+        // "03-фев-2002"
+        let named = if e1 - i <= 2 && sep == Some(b'-') { self.named_month_date(i, e1) } else { None };
+        let (day, month, year, end): (u32, u32, Option<u32>, usize) = if let Some(d) = named {
+            d
+        } else if e1 - i <= 2 && matches!(sep, Some(b'.') | Some(b'-') | Some(b'/')) {
+            let sep = sep.unwrap_or(b'.');
             let m_end = digit_run(b, e1 + 1);
             if !(1..=2).contains(&(m_end - e1 - 1)) {
                 return None;
             }
-            if b.get(m_end) == Some(&b'.') && b.get(m_end + 1).is_some_and(|c| c.is_ascii_digit()) {
-                // D.M.Y
+            if b.get(m_end) == Some(&sep) && b.get(m_end + 1).is_some_and(|c| c.is_ascii_digit()) {
+                // D.M.Y, D-M-Y, D/M/Y
                 let y_end = digit_run(b, m_end + 1);
                 let ylen = y_end - m_end - 1;
                 if ylen != 4 && ylen != 2 {
@@ -42,10 +49,11 @@ impl<'t> Engine<'t> {
                 }
                 let mut y = parse(text, m_end + 1, y_end);
                 if ylen == 2 {
+                    two_digit_year = true;
                     y += if y < 70 { 2000 } else { 1900 };
                 }
                 (parse(text, i, e1), parse(text, e1 + 1, m_end), Some(y), y_end)
-            } else {
+            } else if sep == b'.' {
                 // D.M without a year: right after a date preposition ("с 01.03 по 15.03")
                 // or before a time phrase ("18.12 с 10:00 до 16:00")
                 let by_gov = self
@@ -59,6 +67,8 @@ impl<'t> Engine<'t> {
                     return None;
                 }
                 (parse(text, i, e1), parse(text, e1 + 1, m_end), None, m_end)
+            } else {
+                return None;
             }
         } else if e1 - i == 4 && b.get(e1) == Some(&b'-') {
             // ISO: Y-M-D
@@ -87,7 +97,7 @@ impl<'t> Engine<'t> {
             self.warn(i, end, format!("non-existent date {}", &text[i..end]));
         }
         let gov = self.governor(i);
-        let case = resolve_case(gov, FormMask::default());
+        let case = self.date_case(i, gov, year.is_some());
         let omit = self.opts.omit_one_thousand;
         self.tmp.clear();
         numerals::ordinal(&mut self.tmp, day as u64, case, Gender::N, false, omit);
@@ -96,7 +106,9 @@ impl<'t> Engine<'t> {
         let mut e = end;
         if let Some(year) = year {
             self.tmp.push(' ');
-            numerals::ordinal(&mut self.tmp, year as u64, Case::Gen, Gender::M, false, omit);
+            // "01-01-86" is read as it is spoken: "восемьдесят шестого года"
+            let spoken = if two_digit_year && year < 2000 { (year % 100) as u64 } else { year as u64 };
+            numerals::ordinal(&mut self.tmp, spoken, Case::Gen, Gender::M, false, numerals::YEAR_OMIT_ONE);
             self.tmp.push_str(" года");
             // swallow a following "г." / "года"
             if let Some((s, we)) = next_word_span(text, end) {
@@ -110,6 +122,27 @@ impl<'t> Engine<'t> {
         }
         self.emit(Rule::Date, i, e, false);
         Some(e)
+    }
+
+    /// "03-фев-2002": a day, a month name (abbreviated or genitive) and a four-digit year joined by hyphens.
+    fn named_month_date(&mut self, i: usize, e1: usize) -> Option<(u32, u32, Option<u32>, usize)> {
+        let text = self.text;
+        let b = self.b;
+        let ws = e1 + 1;
+        if !char_at(text, ws).is_some_and(is_cyr) {
+            return None;
+        }
+        let we = read_cyr_word(text, ws);
+        lowercase_into(&mut self.lower, &text[ws..we]);
+        let m = month_index(&self.lower)?;
+        if b.get(we) != Some(&b'-') {
+            return None;
+        }
+        let y_end = digit_run(b, we + 1);
+        if y_end - we - 1 != 4 {
+            return None;
+        }
+        Some((parse(text, i, e1), m as u32, Some(parse(text, we + 1, y_end)), y_end))
     }
 
     /// Is there "с|в|до|после|около <h>:<mm>" right after `p`?

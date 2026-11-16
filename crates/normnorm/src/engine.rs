@@ -150,10 +150,15 @@ pub(crate) struct Engine<'t> {
     /// The last expanded address abbreviation (its nominative form, case, position): a list
     /// "по ул. A, ул. B и ул. C" keeps one case.
     pub last_addr: Option<(&'static str, Case, usize)>,
+    /// A governor imposed on the number at the given position by the rule that has just rewritten the number before it.
+    pub forced_gov: Option<(usize, &'static Prep)>,
 }
 
 /// "с" after "в соответствии", "в связи", ... governs the instrumental.
 static PREP_WITH_INS: Prep = Prep { word: "с", primary: Case::Ins, alt: None, addr: Case::Ins };
+/// Governors injected by the range rule: the second number of "от N до M" is genitive, of a score "2-1" nominative.
+pub(crate) static PREP_DO: Prep = Prep { word: "до", primary: Case::Gen, alt: None, addr: Case::Gen };
+pub(crate) static PREP_NOM: Prep = Prep { word: "", primary: Case::Nom, alt: None, addr: Case::Nom };
 
 /// Start of the number that ends right before `pos` (skipping spaces), including "1 234" groups.
 pub(crate) fn number_start_before(text: &str, pos: usize) -> Option<usize> {
@@ -269,6 +274,7 @@ impl<'t> Engine<'t> {
             warnings: Vec::new(),
             head_doc: false,
             last_addr: None,
+            forced_gov: None,
         }
     }
 
@@ -372,6 +378,11 @@ impl<'t> Engine<'t> {
                         i = e;
                         continue;
                     }
+                } else if c == b'=' {
+                    if let Some(e) = self.rule_equals(i) {
+                        i = e;
+                        continue;
+                    }
                 } else if c == b'-' && self.is_minus_sign(i, 1) {
                     self.tmp.clear();
                     self.tmp.push_str("минус");
@@ -439,8 +450,12 @@ impl<'t> Engine<'t> {
                 self.tmp.clear();
                 self.tmp.push_str("минус");
                 self.emit(Rule::Symbol, i, i + len, false);
-            } else if matches!(ch, '€' | '₽') && b.get(i + len).is_some_and(|d| d.is_ascii_digit()) {
-                let entry = if ch == '€' { self.lex.eur } else { self.lex.rub };
+            } else if matches!(ch, '€' | '₽' | '£') && b.get(i + len).is_some_and(|d| d.is_ascii_digit()) {
+                let entry = match ch {
+                    '€' => self.lex.eur,
+                    '£' => self.lex.gbp,
+                    _ => self.lex.rub,
+                };
                 if let Some(e) = self.try_currency_prefix(i, len, entry) {
                     i = e;
                     continue;
@@ -459,6 +474,11 @@ impl<'t> Engine<'t> {
 
     /// `depth` bounds the chain "A и B и C ..." so that hostile input cannot overflow the stack.
     fn governor_at(&mut self, i: usize, depth: u8) -> Option<&'static Prep> {
+        if let Some((pos, p)) = self.forced_gov {
+            if pos == i {
+                return Some(p);
+            }
+        }
         let lex = self.lex;
         let text = self.text;
         let mut pos = i;
@@ -489,7 +509,14 @@ impl<'t> Engine<'t> {
             }
         }
         for hop in 0..2 {
-            let (ws, we) = prev_word_span(text, pos, false)?;
+            // "ок. 1475": the abbreviation "ок." (около) governs the genitive although a dot follows it
+            let (ws, we) = match prev_word_span(text, pos, false) {
+                Some(span) => span,
+                None => match prev_word_span(text, pos, true) {
+                    Some((s, e)) if &text[s..e] == "ок" => (s, e),
+                    _ => return None,
+                },
+            };
             // "з/у 112", "л/с": the word is part of a slash abbreviation, not a preposition
             if prev_char(text, ws) == Some('/') {
                 return None;

@@ -54,3 +54,8 @@ fn golden_general() {
 fn golden_notices() {
     run("notices.txt");
 }
+
+#[test]
+fn golden_damga3() {
+    run("damga3.txt");
+}

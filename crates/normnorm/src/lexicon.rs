@@ -50,6 +50,9 @@ pub struct Noun {
     pub sg: [&'static str; 6],
     pub pl: [&'static str; 6],
     pub cat: Cat,
+    /// The form counted by 2-4 in a direct case: the genitive singular, except for adjective + noun
+    /// ("квадратный километр": "два квадратных километра").
+    pub few: &'static str,
 }
 
 impl Noun {
@@ -59,7 +62,7 @@ impl Noun {
         let ci = case.idx();
         match (case.is_direct(), q) {
             (_, Quant::One) => self.sg[ci],
-            (true, Quant::Few) => self.sg[1],
+            (true, Quant::Few) => self.few,
             (true, Quant::Many) => self.pl[1],
             (false, _) => self.pl[ci],
         }
@@ -138,6 +141,8 @@ pub struct Lexicon {
     pub kop: u32,
     pub usd: u32,
     pub eur: u32,
+    pub gbp: u32,
+    pub sec: u32,
     pub cent: u32,
     pub year: u32,
 }
@@ -172,6 +177,8 @@ impl Lexicon {
             kop: u32::MAX,
             usd: u32::MAX,
             eur: u32::MAX,
+            gbp: u32::MAX,
+            sec: u32::MAX,
             cent: u32::MAX,
             year: u32::MAX,
         };
@@ -226,11 +233,26 @@ impl Lexicon {
                 "копейка" => self.kop = idx,
                 "доллар" => self.usd = idx,
                 "евро" => self.eur = idx,
+                "фунт" => self.gbp = idx,
+                "секунда" => self.sec = idx,
                 "цент" => self.cent = idx,
                 "год" => self.year = idx,
                 _ => {}
             }
-            self.nouns.push(Noun { lemma, gender, sg, pl, cat });
+            let first_word = sg[0].split(' ').next().unwrap_or("");
+            let few: &'static str =
+                if sg[0].contains(' ') && (first_word.ends_with("ый") || first_word.ends_with("ий") || first_word.ends_with("ой")) {
+                    // adjective first: the adjective is genitive plural, the noun genitive singular
+                    let adjective = pl[1].split(' ').next().unwrap_or("");
+                    let noun_part = sg[1].split_once(' ').map_or("", |(_, rest)| rest);
+                    Box::leak(format!("{adjective} {noun_part}").into_boxed_str())
+                } else if sg[0].contains(' ') && (first_word.ends_with("ая") || first_word.ends_with("яя")) {
+                    // feminine adjective first: "две лошадиные силы" (nominative plural of the whole phrase)
+                    pl[0]
+                } else {
+                    sg[1]
+                };
+            self.nouns.push(Noun { lemma, gender, sg, pl, cat, few });
         }
     }
 

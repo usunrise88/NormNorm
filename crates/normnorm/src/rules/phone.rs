@@ -30,7 +30,22 @@ impl<'t> Engine<'t> {
         if let Some(e) = self.try_phone(i) {
             return Some(e);
         }
-        let digit_next = self.b.get(i + 1).is_some_and(|c| c.is_ascii_digit());
+        let b = self.b;
+        // arithmetic and "МСК+4": an operand (a digit or an upper-case letter) before, a digit after, the same spacing on both
+        // sides: "1+1", "2 + 2", "МСК+4"
+        let spaced_before = i > 0 && b[i - 1] == b' ';
+        let spaced_after = b.get(i + 1) == Some(&b' ');
+        let k = if spaced_before { i - 1 } else { i };
+        let q = if spaced_after { i + 2 } else { i + 1 };
+        let operand_before =
+            k > 0 && (b[k - 1].is_ascii_digit() || (!spaced_before && prev_char(self.text, i).is_some_and(|c| c.is_uppercase())));
+        if spaced_before == spaced_after && operand_before && b.get(q).is_some_and(|c| c.is_ascii_digit()) {
+            self.tmp.clear();
+            self.tmp.push_str("плюс");
+            self.emit(Rule::Symbol, i, i + 1, false);
+            return Some(i + 1);
+        }
+        let digit_next = b.get(i + 1).is_some_and(|c| c.is_ascii_digit());
         let alnum_prev = prev_char(self.text, i).is_some_and(|c| c.is_alphanumeric());
         if digit_next && !alnum_prev {
             self.tmp.clear();
@@ -39,6 +54,111 @@ impl<'t> Engine<'t> {
             return Some(i + 1);
         }
         None
+    }
+
+    /// An equals sign between two operands: "1+1=3", "2 = 2" -> "равно".
+    pub(crate) fn rule_equals(&mut self, i: usize) -> Option<usize> {
+        let text = self.text;
+        let b = self.b;
+        let k = if i > 0 && b[i - 1] == b' ' { i - 1 } else { i };
+        let q = if b.get(i + 1) == Some(&b' ') { i + 2 } else { i + 1 };
+        let before = prev_char(text, k).is_some_and(|c| c.is_alphanumeric());
+        let after = char_at(text, q).is_some_and(|c| c.is_alphanumeric());
+        if before && after {
+            self.tmp.clear();
+            self.tmp.push_str("равно");
+            self.emit(Rule::Symbol, i, i + 1, false);
+            return Some(i + 1);
+        }
+        None
+    }
+
+    /// Is one of the three words before `i` a phone word ("тел.", "по номеру", "факс:")?
+    fn phone_context(&mut self, i: usize) -> bool {
+        let text = self.text;
+        let mut pos = i;
+        for _ in 0..3 {
+            while let Some(c) = prev_char(text, pos) {
+                if is_word_space(c) || matches!(c, '.' | ':' | ',' | '(' | ')' | '-' | '–' | '—') {
+                    pos -= c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let Some((s, e)) = prev_word_span(text, pos, false) else { return false };
+            lowercase_into(&mut self.lower, &text[s..e]);
+            if matches!(
+                self.lower.as_str(),
+                "тел"
+                    | "телефон"
+                    | "телефону"
+                    | "телефона"
+                    | "телефоны"
+                    | "номер"
+                    | "номеру"
+                    | "номера"
+                    | "факс"
+                    | "факсу"
+                    | "звоните"
+                    | "звонить"
+                    | "позвоните"
+                    | "звонок"
+                    | "моб"
+                    | "мобильный"
+                    | "ватсап"
+                    | "вайбер"
+            ) {
+                return true;
+            }
+            pos = s;
+        }
+        false
+    }
+
+    /// Account and card numbers written in groups ("40702 810 4 0000 0012345"): every group is spelled digit by digit.
+    pub(crate) fn try_digit_groups(&mut self, i: usize) -> Option<usize> {
+        let b = self.b;
+        let n = b.len();
+        if prev_char(self.text, i).is_some_and(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '/' | ',')) {
+            return None;
+        }
+        let mut groups = [(0usize, 0usize); 12];
+        let mut ng = 0;
+        let mut p = i;
+        loop {
+            let gs = p;
+            while p < n && b[p].is_ascii_digit() {
+                p += 1;
+            }
+            if p == gs || p - gs > 20 || ng == groups.len() {
+                break;
+            }
+            groups[ng] = (gs, p);
+            ng += 1;
+            if b.get(p) == Some(&b' ') && b.get(p + 1).is_some_and(|c| c.is_ascii_digit()) {
+                p += 1;
+            } else {
+                break;
+            }
+        }
+        let total: usize = groups[..ng].iter().map(|g| g.1 - g.0).sum();
+        if ng < 3 || total < 15 || groups[0].1 - groups[0].0 < 3 {
+            return None;
+        }
+        let end = groups[ng - 1].1;
+        if matches!(b.get(end), Some(b'.') | Some(b',')) && b.get(end + 1).is_some_and(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let text = self.text;
+        self.tmp.clear();
+        for (k, g) in groups[..ng].iter().enumerate() {
+            if k > 0 {
+                self.tmp.push_str(", ");
+            }
+            numerals::spell_digits(&mut self.tmp, &text[g.0..g.1]);
+        }
+        self.emit(Rule::Cardinal, i, end, true);
+        Some(end)
     }
 
     /// "+7 (913) 123-45-67", "8-800-555-35-35", "23-04-21".
@@ -153,8 +273,16 @@ impl<'t> Engine<'t> {
             }
         } else {
             let lens: Vec<usize> = groups[..ng].iter().map(|g| g.1 - g.0).collect();
+            // an international number with the "00" exit prefix: "007 495 123 45 67", "0049 30 123 45 67"
+            let intl = !plus
+                && ng >= 3
+                && (3..=4).contains(&lens[0])
+                && text[groups[0].0..].starts_with("00")
+                && (10..=15).contains(&total)
+                && lens[1..].iter().all(|&l| l <= 4);
             let local = !plus && only_hyphens && matches!(lens.as_slice(), [2, 2, 2] | [3, 2, 2] | [1, 2, 2]);
-            if !local {
+            // a bare "123-45-67" is only a phone number where the text says so ("тел.", "по номеру", "факс:")
+            if !intl && !(local && self.phone_context(i)) {
                 return None;
             }
             for (k, g) in groups[..ng].iter().enumerate() {

@@ -166,6 +166,9 @@ fn write_scale(out: &mut String, start: usize, idx: usize, g: u32, case: Case) {
     }
 }
 
+/// Years are read without "одна" before "тысяча" whatever the options say: "в тысяча девятьсот шестьдесят первом году".
+pub const YEAR_OMIT_ONE: bool = true;
+
 /// Writes `n` as a cardinal numeral.
 pub fn cardinal(out: &mut String, n: u64, case: Case, gender: Gender, omit_one_thousand: bool) {
     let start = out.len();

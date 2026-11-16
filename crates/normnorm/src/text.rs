@@ -25,6 +25,12 @@ pub fn is_word_space(c: char) -> bool {
     c == ' ' || c == '\u{a0}' || c == '\u{202f}'
 }
 
+/// A hyphen, an en dash or an em dash.
+#[inline]
+pub fn is_dash(c: char) -> bool {
+    matches!(c, '-' | '–' | '—')
+}
+
 #[inline]
 pub fn is_hyphen(c: char) -> bool {
     c == '-' || c == '\u{2011}'
@@ -316,9 +322,40 @@ pub fn weekday_index(w: &str) -> Option<usize> {
     })
 }
 
-/// Words after which a bare year is genitive ("30 февраля 2027", "IV кв. 2026").
+/// Words after which a bare year is genitive ("30 февраля 2027", "в мае 2010", "IV кв. 2026").
 pub fn year_follows_word(w: &str) -> bool {
-    month_index(w).is_some() || matches!(w, "кв" | "квартал" | "квартала" | "кварталу" | "кварталом" | "квартале")
+    month_index(w).is_some() || month_other_case(w) || matches!(w, "кв" | "квартал" | "квартала" | "кварталу" | "кварталом" | "квартале")
+}
+
+/// A month name in the nominative or the prepositional case ("январь", "в мае").
+pub fn month_other_case(w: &str) -> bool {
+    matches!(
+        w,
+        "январь"
+            | "февраль"
+            | "март"
+            | "апрель"
+            | "май"
+            | "июнь"
+            | "июль"
+            | "август"
+            | "сентябрь"
+            | "октябрь"
+            | "ноябрь"
+            | "декабрь"
+            | "январе"
+            | "феврале"
+            | "марте"
+            | "апреле"
+            | "мае"
+            | "июне"
+            | "июле"
+            | "августе"
+            | "сентябре"
+            | "октябре"
+            | "ноябре"
+            | "декабре"
+    )
 }
 
 /// Month index (1..=12) for a lowercase genitive month name (or abbreviation).
@@ -403,6 +440,11 @@ pub fn guess_gender(w: &str, q: crate::numerals::Quant, adjective: bool) -> crat
     use crate::grammar::Gender;
     use crate::numerals::Quant;
     let last = w.chars().next_back();
+    // masculine nouns that look feminine ("91 мужчина", "два дедушки")
+    if !adjective && ["мужчин", "дедушк", "дяд", "юнош", "пап", "старост", "судь", "слуг", "воевод"].iter().any(|s| w.starts_with(s))
+    {
+        return Gender::M;
+    }
     match q {
         Quant::Few => {
             // feminine: noun in -ы/-и, adjective in nominative plural -ые/-ие
@@ -430,7 +472,7 @@ pub fn guess_mask(w: &str) -> crate::grammar::FormMask {
     if w.chars().count() < 4 {
         return m;
     }
-    if w.ends_with("ами") || w.ends_with("ями") {
+    if w.ends_with("ами") || w.ends_with("ями") || w.ends_with("ьми") {
         m.add(true, Case::Ins);
     } else if w.ends_with("ах") || w.ends_with("ях") {
         m.add(true, Case::Prep);

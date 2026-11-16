@@ -197,10 +197,66 @@ impl<'t> Engine<'t> {
         if prev_char(self.text, i).is_some_and(|c| c.is_alphanumeric()) {
             return None;
         }
+        if let Some(e) = self.try_iban(i) {
+            return Some(e);
+        }
         if let Some(e) = self.try_url(i) {
             return Some(e);
         }
         self.try_latin_word(i)
+    }
+
+    /// "RU02 0445 2560 ...", "RU0204452560...": country letters, the check digits and groups of four digits.
+    fn try_iban(&mut self, i: usize) -> Option<usize> {
+        let b = self.b;
+        let n = b.len();
+        if !(b.get(i).is_some_and(u8::is_ascii_uppercase) && b.get(i + 1).is_some_and(u8::is_ascii_uppercase)) {
+            return None;
+        }
+        if !(b.get(i + 2).is_some_and(u8::is_ascii_digit) && b.get(i + 3).is_some_and(u8::is_ascii_digit)) {
+            return None;
+        }
+        let mut digits = [0u8; 40];
+        let mut nd = 0;
+        let mut p = i + 2;
+        loop {
+            let gs = p;
+            while p < n && b[p].is_ascii_digit() {
+                if nd == digits.len() {
+                    return None;
+                }
+                digits[nd] = b[p];
+                nd += 1;
+                p += 1;
+            }
+            if p == gs {
+                break;
+            }
+            if b.get(p) == Some(&b' ') && b.get(p + 1).is_some_and(|c| c.is_ascii_digit()) {
+                p += 1;
+            } else {
+                break;
+            }
+        }
+        if !(13..=32).contains(&nd) || char_at(self.text, p).is_some_and(is_letter) {
+            return None;
+        }
+        let ds = std::str::from_utf8(&digits[..nd]).ok()?;
+        self.tmp.clear();
+        for (k, c) in self.text[i..i + 2].chars().enumerate() {
+            if k > 0 {
+                self.tmp.push(' ');
+            }
+            self.tmp.push_str(latin_letter_name_en(c).unwrap_or(""));
+        }
+        self.tmp.push(' ');
+        numerals::spell_digits(&mut self.tmp, &ds[..2]);
+        for chunk in ds.as_bytes()[2..].chunks(4) {
+            self.tmp.push_str(", ");
+            numerals::spell_digits(&mut self.tmp, std::str::from_utf8(chunk).ok()?);
+        }
+        self.emit(Rule::Cardinal, i, p, true);
+        Some(p)
     }
 
     fn try_url(&mut self, i: usize) -> Option<usize> {
