@@ -32,6 +32,45 @@ $ echo "Просим погасить 1753 р. 35 к. до 31.11.2026, г.Бий
 | Латиница | `Wi-Fi`, `iPhone`, `USB` → «ю эс би», `info@sgk.ru` → «инфо собака эс джи кей точка ру» |
 | Буква ё | `Зеленый` → «Зелёный» |
 
+## Режимы grammar и orthoepy (опциональные)
+
+После ядра могут работать ещё два этапа, оба по умолчанию выключены. Сначала идёт grammar, потом orthoepy:
+переписанные слова грамматический разбор уже не понимает.
+
+```text
+$ normnorm --grammar fix --orthoepy safe "Что у вас 5 задолженности? Сегодня мы оплатил счёт."
+Што у вас пять задолженностей? Севодня мы оплатили щёт.
+```
+
+* **orthoepy** (`off | safe | full`) переписывает слова так, как они произносятся, — для TTS, которые видят
+  только написание (VoxCPM2 и подобные): «его» → «ево», «что» → «што», «конечно» → «конешно»,
+  «здравствуйте» → «здраствуйте», «счастье» → «щастье», «учится» → «учица». `safe` — словарь
+  (`data/orthoepy.tsv`) и высокоточные правила (-тся/-ться); `full` добавляет -ого/-его прилагательных по
+  морфологии («красного» → «красново») и твёрдое «е» в заимствованиях («тест» → «тэст»).
+  Ловушки остаются как есть: много, строго, дорого, вечный, Живаго, фамилии на -ого.
+  Свой словарь (`--lexicon file.tsv`, строки `слово<TAB>как читать[<TAB>rule id]`) проверяется первым и
+  важнее любого правила; если вписать слово само в себя, оно защищено от изменений.
+* **grammar** (`off | check | fix`) проверяет согласование: числительное + существительное («пять услуги»),
+  предлог + падеж («к новой услуга»), прилагательное + существительное, местоимение + глагол («мы пошёл»).
+  `check` только сообщает о находках, `fix` применяет исправление, если кандидат единственный и
+  уверенность не ниже порога (`--fix-threshold`, по умолчанию 0.8). Правила говорят только о словах, которые
+  понимают: точность важнее полноты.
+* Генерация форм для шаблонов (доступна всегда): `morph::inflect`, `morph::agree(3, "задолженность")` →
+  «задолженности», `names::inflect_name` / `inflect_full_name` (ФИО по правилам Petrovich, с определением пола).
+
+```rust
+use normnorm::{GrammarMode, Normalizer, Options, OrthoepyMode};
+let n = Normalizer::with_options(Options { grammar: GrammarMode::Fix, orthoepy: OrthoepyMode::Safe, ..Options::default() });
+let r = n.process("Что у вас 5 задолженности?");
+r.text;         // "Што у вас пять задолженностей?" — строка для TTS
+r.source_text;  // "Что у вас пять задолженностей?" — после grammar, до orthoepy: эталон для ASR/WER
+r.edits;        // [StageEdit { stage, span, rule_id, before, after, confidence }] — все этапы
+r.issues;       // находки grammar, которые не исправлены автоматически
+r.skipped;      // места, которые правило сознательно не тронуло (например, «Толстого» — возможно, фамилия)
+```
+
+> ASR-ловушка: WER синтезированной речи считайте по `source_text`, а не по `text`, иначе «ево» засчитается как ошибка.
+
 ## CLI
 
 ```bash
@@ -44,7 +83,9 @@ cat in.txt | ./target/release/normnorm               # stdin → stdout
 ```
 
 Опции: `--omit-one-thousand`, `--no-unitless-money`, `--strict-dates`, `--no-yo`, `--no-acronyms`,
-`--no-phone-pauses`, `--translit-latin`, `--street-numerals-nom`, `--lines` (см. `normnorm --help`).
+`--no-phone-pauses`, `--translit-latin`, `--street-numerals-nom`, `--lines`; этапы: `--grammar off|check|fix`,
+`--fix-threshold X`, `--orthoepy off|safe|full`, `--lexicon FILE`, `--source-text` (см. `normnorm --help`).
+С `--explain` печатаются правки всех этапов, находки grammar и пропущенные места.
 
 > В Windows PowerShell 5.1 кириллица в аргументах/пайпах может перекодироваться — для надёжности используйте `-f`/`-o`
 > (UTF-8) или Windows Terminal с PowerShell 7.
@@ -69,12 +110,17 @@ let report = n.normalize_report("1753 р. 35 к."); // + список право
 * `cargo test` — юнит-тесты числительных (все падежи/роды), golden-тесты (`tests/golden/*.txt`: примеры из ТЗ
   `utilities.txt` + общий набор `general.txt` + 42 реальных уведомления `notices.txt`; всего ~200 случаев), тесты опций,
   тест устойчивости (20 000 случайных входов, цепочка из 20 000 чисел; 0 паник).
-* `normnorm --explain` показывает, какое правило и почему сработало; неуверенные решения помечены `(uncertain)`.
+* `normnorm --explain` показывает этап, правило и уверенность каждой правки.
+* Режимы grammar/orthoepy: `tests/golden/orthoepy.txt` и `grammar.txt` (~230 фраз: позитивные случаи на каждое
+  правило и ловушки), идемпотентность `normalize(normalize(x)) == normalize(x)` на всём корпусе, а также
+  ни одного ложного замечания и ни одной ошибочной переделки на реальных текстах из `tests/` и `docs/`.
+  Скорость: core + grammar + orthoepy `full` ≈ 35 мкс на предложение (бюджет спеки — 50 мс).
 
 ## Структура
 
 ```
-crates/normnorm/        библиотека: engine.rs (контекст и падежи), numerals.rs (склонение), rules/*, data/*.tsv
+crates/normnorm/        библиотека: engine.rs (контекст и падежи), numerals.rs (склонение), rules/*, data/*.tsv;
+                        pipeline.rs (этапы), check.rs (grammar), orthoepy.rs, morph.rs (морфология), names.rs (ФИО)
 crates/normnorm-cli/    бинарник `normnorm`
 tests/golden/           эталонные пары «вход / ожидаемый выход»
 docs/DESIGN.md          архитектура, решения, дорожная карта

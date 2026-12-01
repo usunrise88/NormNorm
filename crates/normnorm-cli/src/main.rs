@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use normnorm::{Normalizer, Options};
+use normnorm::{Normalizer, Options, OrthoLexicon, Stage};
 
 const HELP: &str = "\
 normnorm — Russian text normalizer for TTS
@@ -30,6 +30,15 @@ OPTIONS:
         --no-phone-pauses   no commas between groups of digits in phone numbers
         --translit-latin    roughly transliterate unknown Latin words (known words/acronyms/URLs are always read)
         --street-numerals-nom  read \"пл. 40 лет Октября\" as \"сорок лет\" (default: genitive, \"сорока лет\")
+
+STAGES (run after the core, grammar first):
+        --grammar MODE      off | check | fix: case and ending agreement (default off);
+                            check reports findings with --explain, fix applies the confident ones
+        --fix-threshold X   minimal confidence for an auto-fix (default 0.8)
+        --orthoepy MODE     off | safe | full: respell words into their spoken form (default off);
+                            safe = lexicon + high-precision rules, full adds the morphology rules
+        --lexicon FILE      user respelling lexicon (TSV: word<TAB>respelling[<TAB>rule id]), wins over every rule
+        --source-text       print the text after grammar, before orthoepy (the reference for ASR checks)
     -h, --help              show this help
     -V, --version           show the version
 ";
@@ -42,10 +51,22 @@ struct Args {
     explain: bool,
     bench: Option<u32>,
     opts: Options,
+    lexicon: Option<String>,
+    source_text: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { text: Vec::new(), file: None, output: None, lines: false, explain: false, bench: None, opts: Options::default() };
+    let mut a = Args {
+        text: Vec::new(),
+        file: None,
+        output: None,
+        lines: false,
+        explain: false,
+        bench: None,
+        opts: Options::default(),
+        lexicon: None,
+        source_text: false,
+    };
     let mut it = std::env::args().skip(1).peekable();
     let mut only_text = false;
     while let Some(arg) = it.next() {
@@ -85,6 +106,14 @@ fn parse_args() -> Result<Args, String> {
             "--no-phone-pauses" => a.opts.phone_pauses = false,
             "--translit-latin" => a.opts.translit_latin = true,
             "--street-numerals-nom" => a.opts.street_numerals_genitive = false,
+            "--grammar" => a.opts.grammar = it.next().ok_or("--grammar needs off, check or fix")?.parse()?,
+            "--orthoepy" => a.opts.orthoepy = it.next().ok_or("--orthoepy needs off, safe or full")?.parse()?,
+            "--fix-threshold" => {
+                let v = it.next().ok_or("--fix-threshold needs a number")?;
+                a.opts.grammar_fix_threshold = v.parse().map_err(|_| format!("--fix-threshold: not a number: {v}"))?;
+            }
+            "--lexicon" => a.lexicon = Some(it.next().ok_or("--lexicon needs a path")?),
+            "--source-text" => a.source_text = true,
             s if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option: {s}")),
             _ => a.text.push(arg),
         }
@@ -107,19 +136,46 @@ fn read_input(a: &Args) -> Result<String, String> {
 }
 
 fn explain(n: &Normalizer, text: &str) {
-    let r = n.normalize_report(text);
+    let r = n.process(text);
     let mut err = io::stderr().lock();
     for e in &r.edits {
+        let stage = match e.stage {
+            Stage::Core => "core",
+            Stage::Grammar => "grammar",
+            Stage::Orthoepy => "orthoepy",
+        };
         let _ = writeln!(
             err,
-            "{:>9?}  {:>5}..{:<5} {:?} -> {:?}{}",
-            e.rule,
-            e.src.start,
-            e.src.end,
-            &text[e.src.clone()],
-            &r.output[e.out.clone()],
-            if e.uncertain { "   (uncertain)" } else { "" }
+            "{:>8} {:>12}  {:>5}..{:<5} {:?} -> {:?}{}",
+            stage,
+            e.rule_id,
+            e.span.start,
+            e.span.end,
+            e.before,
+            e.after,
+            if e.confidence < 1.0 { format!("   ({:.2})", e.confidence) } else { String::new() }
         );
+    }
+    for i in &r.issues {
+        let sugg = match (&i.suggestion, i.candidates.len()) {
+            (Some(s), _) => format!(" -> {s:?}"),
+            (None, 0) => String::new(),
+            (None, _) => format!(" -> one of {:?}", i.candidates),
+        };
+        let _ = writeln!(
+            err,
+            "   issue {:>12}  {:>5}..{:<5} {:?}{}   ({:.2}) {}",
+            i.rule_id,
+            i.span.start,
+            i.span.end,
+            &r.source_text[i.span.clone()],
+            sugg,
+            i.confidence,
+            i.message
+        );
+    }
+    for k in &r.skipped {
+        let _ = writeln!(err, " skipped {}  {:>5}..{:<5} {:?}", k.rule_id, k.span.start, k.span.end, k.before);
     }
     for w in &r.warnings {
         let _ = writeln!(err, "  warning  {:>5}..{:<5} {}", w.src.start, w.src.end, w.message);
@@ -153,7 +209,10 @@ fn bench(n: &Normalizer, text: &str, iters: u32) {
 fn run() -> Result<(), String> {
     let a = parse_args()?;
     let input = read_input(&a)?;
-    let n = Normalizer::with_options(a.opts);
+    let mut n = Normalizer::with_options(a.opts);
+    if let Some(path) = &a.lexicon {
+        n = n.with_lexicon(OrthoLexicon::from_file(path)?);
+    }
 
     if let Some(iters) = a.bench {
         bench(&n, &input, iters.max(1));
@@ -163,12 +222,13 @@ fn run() -> Result<(), String> {
     }
 
     let mut out = String::with_capacity(input.len() * 2);
+    let one = |s: &str| -> String { if a.source_text { n.process(s).source_text } else { n.normalize(s).into_owned() } };
     if a.lines {
         for line in input.split_inclusive('\n') {
-            out.push_str(&n.normalize(line));
+            out.push_str(&one(line));
         }
     } else {
-        out.push_str(&n.normalize(&input));
+        out.push_str(&one(&input));
     }
     match a.output {
         Some(path) => std::fs::write(&path, out).map_err(|e| format!("cannot write {path}: {e}")),
