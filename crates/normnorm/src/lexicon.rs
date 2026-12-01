@@ -151,7 +151,9 @@ fn six(s: &'static str) -> [&'static str; 6] {
     let mut it = s.split(',');
     let mut a = [""; 6];
     for slot in a.iter_mut() {
-        *slot = it.next().unwrap_or_else(|| panic!("lexicon: expected 6 forms in {s:?}"));
+        let part = it.next().unwrap_or_else(|| panic!("lexicon: expected 6 forms in {s:?}"));
+        // "часе|часу": the first form is generated, the others are recognized too
+        *slot = part.split('|').next().unwrap_or(part);
     }
     a
 }
@@ -199,8 +201,10 @@ impl Lexicon {
             let mut c = line.split('\t');
             let lemma = c.next().expect("units: lemma");
             let gender = Gender::from_char(c.next().expect("units: gender").chars().next().unwrap()).expect("units: gender char");
-            let sg = six(c.next().expect("units: singular"));
-            let pl = six(c.next().expect("units: plural"));
+            let sg_src = c.next().expect("units: singular");
+            let pl_src = c.next().expect("units: plural");
+            let sg = six(sg_src);
+            let pl = six(pl_src);
             let abbr = c.next().unwrap_or("");
             let cat = match c.next().unwrap_or("count") {
                 "money" => Cat::Money,
@@ -222,6 +226,16 @@ impl Lexicon {
                     let e = self.forms.entry(w).or_insert(FormInfo { entry: idx, mask: FormMask::default() });
                     if e.entry == idx {
                         e.mask.add(plural, case);
+                    }
+                }
+            }
+            for (plural, src) in [(false, sg_src), (true, pl_src)] {
+                for (ci, part) in src.split(',').enumerate() {
+                    for alt in part.split('|').skip(1) {
+                        let e = self.forms.entry(alt).or_insert(FormInfo { entry: idx, mask: FormMask::default() });
+                        if e.entry == idx {
+                            e.mask.add(plural, Case::ALL[ci]);
+                        }
                     }
                 }
             }
@@ -368,7 +382,13 @@ impl Lexicon {
         } else if entry == self.usd || entry == self.eur {
             Some(self.cent)
         } else {
-            None
+            // a few more currencies with a common subunit; the others read their decimals as a number
+            let sub = match self.nouns[entry as usize].lemma {
+                "фунт" => "пенс",
+                "гривна" => "копейка",
+                _ => return None,
+            };
+            self.nouns.iter().position(|n| n.lemma == sub).map(|i| i as u32)
         }
     }
 }

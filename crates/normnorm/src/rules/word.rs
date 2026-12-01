@@ -29,6 +29,11 @@ impl<'t> Engine<'t> {
                 return Some(e);
             }
         }
+        if (3..=8).contains(&nchars) && self.b.get(we) == Some(&b'.') {
+            if let Some(e) = self.try_adj_abbr(ws, we) {
+                return Some(e);
+            }
+        }
         if nchars <= 6 {
             if let Some(e) = self.try_abbr(ws, we, nchars) {
                 return Some(e);
@@ -53,6 +58,82 @@ impl<'t> Engine<'t> {
             return self.try_yo(ws, we);
         }
         None
+    }
+
+    /// Abbreviated adjectives agree with the word that follows (after ru-normalizr):
+    /// "гос. учреждение" -> "государственное учреждение", "в гос. учреждении" -> "в государственном учреждении",
+    /// "наградили гос. служащего" -> "государственного служащего".
+    fn try_adj_abbr(&mut self, ws: usize, we: usize) -> Option<usize> {
+        use crate::morph::{Slot, analyze_adj, inflect_adj};
+        const ADJ_ABBR: &[(&str, &str)] = &[
+            ("гос", "государственный"),
+            ("офиц", "официальный"),
+            ("междунар", "международный"),
+            ("полит", "политический"),
+            ("юрид", "юридический"),
+            ("юридич", "юридический"),
+            ("муниц", "муниципальный"),
+            ("экон", "экономический"),
+            ("федер", "федеральный"),
+            ("нац", "национальный"),
+            ("мед", "медицинский"),
+            ("техн", "технический"),
+            ("соц", "социальный"),
+            ("коммун", "коммунальный"),
+        ];
+        let text = self.text;
+        lowercase_into(&mut self.lower, &text[ws..we]);
+        let lemma = ADJ_ABBR.iter().find(|(k, _)| *k == self.lower)?.1;
+        let (ns, ne) = next_word_span(text, we + 1)?;
+        let next = &text[ns..ne];
+        if !next.chars().next().is_some_and(|c| c.is_lowercase()) {
+            return None;
+        }
+        let nl = next.to_lowercase();
+        // readings of the next word: an adjective/participle ("служащего") or a noun
+        let gov = self.governor(ws);
+        let mut readings: Vec<(Slot, Case, bool)> = Vec::new();
+        let adj = analyze_adj(&nl);
+        let strong_noun = crate::morph::analyze_noun(&nl).iter().any(|a| a.paradigm.prior >= 85);
+        if !adj.is_empty() && (crate::check::distinct_adj(&nl) || !strong_noun) {
+            readings.extend(adj.iter().map(|r| (r.slot, r.case, r.animate_acc == Some(true))));
+            // "гос. часовой службы": an adjective agrees with the noun after it too
+            if let Some((s2, e2)) = next_word_span(text, ne) {
+                let w2 = text[s2..e2].to_lowercase();
+                if text[s2..].chars().next().is_some_and(|c| c.is_lowercase()) && analyze_adj(&w2).is_empty() {
+                    if let Some(nr) = crate::engine::noun_agreement_readings(&w2, gov) {
+                        let both: Vec<(Slot, Case, bool)> =
+                            readings.iter().copied().filter(|r| nr.iter().any(|n| n.0 == r.0 && n.1 == r.1)).collect();
+                        if !both.is_empty() {
+                            readings = both;
+                        }
+                    }
+                }
+            }
+        } else {
+            readings = crate::engine::noun_agreement_readings(&nl, gov)?;
+        }
+        let mut order: Vec<Case> = Vec::new();
+        if let Some(p) = gov {
+            order.push(p.primary);
+            order.extend(p.alt);
+        }
+        order.extend([Case::Nom, Case::Acc, Case::Gen, Case::Dat, Case::Ins, Case::Prep]);
+        // the first case (by preference) the next word can be in; its readings must agree on the slot
+        let case = order.iter().copied().find(|&c| readings.iter().any(|r| r.1 == c))?;
+        let slots: Vec<(Slot, bool)> = readings.iter().filter(|r| r.1 == case).map(|r| (r.0, r.2)).collect();
+        if slots.iter().any(|s| s.0 != slots[0].0) {
+            return None;
+        }
+        let (slot, anim) = slots[0];
+        let form = inflect_adj(lemma, slot, case, anim)?;
+        self.tmp.clear();
+        self.tmp.push_str(&form);
+        if text[ws..].chars().next().is_some_and(is_cyr_upper) {
+            capitalize_first(&mut self.tmp, 0);
+        }
+        self.emit(Rule::Abbreviation, ws, we + 1, false);
+        Some(we + 1)
     }
 
     /// "т.д." -> "так далее", "т.е." -> "то есть", ...

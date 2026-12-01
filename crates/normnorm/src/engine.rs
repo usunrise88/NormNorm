@@ -30,6 +30,9 @@ pub struct Options {
     /// Numerals in street names are read in the genitive as navigators do:
     /// "пл. 40 лет Октября" -> "площадь Сорока лет Октября" (off: "сорок лет Октября").
     pub street_numerals_genitive: bool,
+    /// Read version numbers after "версия"/"релиз" part by part ("версия два точка четырнадцать точка три");
+    /// off: left as written. Other chains like "1.0.1" are always read.
+    pub read_versions: bool,
     /// Grammar stage: check (and fix) case and ending agreement. Off by default.
     pub grammar: crate::check::GrammarMode,
     /// Minimal confidence for an auto-fix in `GrammarMode::Fix`.
@@ -49,6 +52,7 @@ impl Default for Options {
             phone_pauses: true,
             translit_latin: false,
             street_numerals_genitive: true,
+            read_versions: false,
             grammar: crate::check::GrammarMode::Off,
             grammar_fix_threshold: 0.8,
             orthoepy: crate::orthoepy::OrthoepyMode::Off,
@@ -262,11 +266,165 @@ pub(crate) fn ordinal_case(gov: Option<&Prep>, mask: FormMask) -> Case {
     Case::Nom
 }
 
+/// How an integer agrees with the noun form that follows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Agreement {
+    Cardinal(Case),
+    /// The noun is singular where a count would need the plural: "в 44 году", "на 27 неделю", "до 5 дня болезни".
+    Ordinal(Case),
+}
+
+/// Reading of an integer of class `q` before a noun with the surface form `mask` (from a confident analysis).
+/// `allow_ordinal`: the caller has ruled out ranges, decimals and abbreviations.
+pub(crate) fn agree_number(gov: Option<&Prep>, q: crate::numerals::Quant, mask: FormMask, allow_ordinal: bool) -> Agreement {
+    use crate::numerals::Quant;
+    let base = resolve_case(gov, mask);
+    if mask.is_empty() {
+        return Agreement::Cardinal(base);
+    }
+    if allow_ordinal && q != Quant::One && mask.has_singular() && !mask.has_plural() {
+        let counted = q == Quant::Few && mask.has(false, Case::Gen) && matches!(base, Case::Nom | Case::Acc | Case::Gen);
+        if !counted {
+            return Agreement::Ordinal(ordinal_case(gov, mask));
+        }
+    }
+    if matches!(base, Case::Nom | Case::Acc) {
+        match q {
+            // "21 книгу": the noun is accusative only
+            Quant::One if !mask.has(false, Case::Nom) && mask.has(false, Case::Acc) => return Agreement::Cardinal(Case::Acc),
+            // "волосы 94 женщин": 2-4 count the genitive singular; a genitive plural means the numeral is genitive too
+            Quant::Few if !mask.has(false, Case::Gen) && mask.has(true, Case::Gen) && !mask.has_case(Case::Nom) => {
+                return Agreement::Cardinal(Case::Gen);
+            }
+            _ => {}
+        }
+    }
+    Agreement::Cardinal(base)
+}
+
 /// What follows a number: the noun it counts (skipping adjectives).
 pub(crate) struct NounCtx {
     pub entry: Option<u32>,
     pub mask: FormMask,
     pub gender: Gender,
+    /// The form and gender come from a dictionary or a confident morphological analysis, not a guess.
+    pub known: bool,
+    /// The noun is in a dictionary (the core's units or `nouns.tsv`), not guessed from its ending.
+    pub dict: bool,
+    /// A plural adjective stands between the number and the noun ("35 червонных переводчику"): the noun is not counted.
+    pub adj_plural: bool,
+}
+
+/// (slot, case, animate) readings of a lowercase noun for agreement of a word before it; the gender may differ
+/// between readings ("меры": *мер / мера, both plural). `None` unless the analysis is reasonably sure.
+pub(crate) fn noun_agreement_readings(w: &str, gov: Option<&Prep>) -> Option<Vec<(crate::morph::Slot, Case, bool)>> {
+    if crate::check::STOP.contains(&w) {
+        return None;
+    }
+    let all = crate::morph::analyze_noun(w);
+    let best = all.iter().map(|a| a.paradigm.prior).max()?;
+    if best < 70 {
+        return None;
+    }
+    let mut top: Vec<&crate::morph::NounAnalysis> = all.iter().filter(|a| a.paradigm.prior + 10 > best).collect();
+    if let Some(p) = gov {
+        let fits = |a: &&crate::morph::NounAnalysis| a.readings.iter().any(|&(_, c)| c == p.primary || Some(c) == p.alt);
+        if top.iter().any(fits) {
+            top.retain(fits);
+        }
+    }
+    let mut v = Vec::new();
+    for a in top {
+        for &(pl, c) in &a.readings {
+            let r = (crate::morph::Slot::of(a.paradigm.gender, pl), c, a.paradigm.animate == Some(true));
+            if !v.contains(&r) {
+                v.push(r);
+            }
+        }
+    }
+    Some(v)
+}
+
+/// Form mask and gender of a lowercase noun the core's own lexicon does not know, from `morph`.
+/// `None` unless the analysis is confident (a dictionary word or a strong declension class).
+pub(crate) fn morph_noun(w: &str, gov: Option<&Prep>) -> Option<(FormMask, Gender)> {
+    const ADVERBS: &[&str] = &[
+        "внизу",
+        "вверху",
+        "наверху",
+        "сбоку",
+        "сверху",
+        "снизу",
+        "вдали",
+        "вблизи",
+        "вдвое",
+        "втрое",
+        "вкратце",
+        "вслух",
+        "всерьёз",
+        "наизусть",
+        "навстречу",
+        "наверх",
+        "вниз",
+        "вперёд",
+        "назад",
+        "подряд",
+        "сразу",
+        "вовремя",
+        "впервые",
+        "напротив",
+        "далее",
+    ];
+    if crate::check::STOP.contains(&w) || ADVERBS.contains(&w) {
+        return None;
+    }
+    let all = crate::morph::analyze_noun(w);
+    let best = all.iter().map(|a| a.paradigm.prior).max()?;
+    let mut top: Vec<&crate::morph::NounAnalysis> = all.iter().filter(|a| a.paradigm.prior + 10 > best).collect();
+    // "21 книгу": a reading in a direct case (книга, acc.) beats one that is only oblique (*книг, dat.)
+    let direct = |a: &&crate::morph::NounAnalysis| a.readings.iter().any(|&(_, c)| matches!(c, Case::Nom | Case::Acc | Case::Gen));
+    match gov {
+        // "у 4-й квартиры": a reading in a case the preposition governs beats one that is not
+        Some(p) => {
+            let fits = |a: &&crate::morph::NounAnalysis| a.readings.iter().any(|&(_, c)| c == p.primary || Some(c) == p.alt);
+            if top.iter().any(fits) {
+                top.retain(fits);
+            }
+        }
+        None => {
+            if top.iter().any(direct) {
+                top.retain(direct);
+            }
+        }
+    }
+    // a strong class, or a single plausible lemma of a regular class
+    if best < 85 && !(best >= 80 && top.len() == 1) {
+        return None;
+    }
+    let mut mask = FormMask::default();
+    let mut gender: Option<Gender> = None;
+    for a in top {
+        for &(pl, c) in &a.readings {
+            mask.add(pl, c);
+        }
+        match gender {
+            None => gender = Some(a.paradigm.gender),
+            Some(g) if g != a.paradigm.gender => return None,
+            _ => {}
+        }
+    }
+    // a singular-only reading makes a number an ordinal ("в 44 году"): only if no plausible analysis is plural
+    // ("800000 войска": *войск, gen. sg., but also войско, gen. sg. / nom. pl.)
+    if !mask.has_plural() {
+        for a in all.iter().filter(|a| a.paradigm.prior >= 50) {
+            for &(pl, c) in &a.readings {
+                if pl {
+                    mask.add(true, c);
+                }
+            }
+        }
+    }
+    Some((mask, gender?))
 }
 
 impl<'t> Engine<'t> {
@@ -342,7 +500,19 @@ impl<'t> Engine<'t> {
             capitalize_first(&mut self.tmp, 0);
         }
         let need_after = char_at(self.text, e).is_some_and(|c| c.is_alphanumeric());
+        let starts_vt = self.tmp.starts_with("втор") || self.tmp.starts_with("Втор");
         let w = self.out.begin(s);
+        // "в 2-й день" -> "во второй день", "с 2-го" -> "со второго", "к 2-му" -> "ко второму"
+        if starts_vt {
+            let t = w.trim_end_matches(' ').len();
+            if t < w.len() {
+                let word_start =
+                    w[..t].rfind(|c: char| !c.is_alphabetic()).map_or(0, |k| k + w[k..].chars().next().map_or(1, char::len_utf8));
+                if matches!(&w[word_start..t], "в" | "В" | "с" | "С" | "к" | "К") {
+                    w.insert(t, 'о');
+                }
+            }
+        }
         if w.chars().next_back().is_some_and(|c| c.is_alphanumeric()) && self.tmp.chars().next().is_some_and(|c| c.is_alphanumeric()) {
             w.push(' ');
         }
@@ -659,21 +829,43 @@ impl<'t> Engine<'t> {
     /// The noun counted by a number ending at `after` (skipping up to two adjectives).
     /// `q` is the class of the numeral, used to guess the gender of unknown nouns.
     pub fn right_noun(&mut self, after: usize, q: Quant) -> NounCtx {
+        self.right_noun_gov(after, q, None)
+    }
+
+    /// Like [`right_noun`](Self::right_noun), with the preposition that governs the number.
+    pub fn right_noun_gov(&mut self, after: usize, q: Quant, gov: Option<&Prep>) -> NounCtx {
         let lex = self.lex;
         let text = self.text;
         let mut p = after;
         let mut adj_gender: Option<Gender> = None;
+        let mut adj_plural = false;
         for hop in 0..3 {
             let Some((s, e)) = next_word_span(text, p) else { break };
             lowercase_into(&mut self.lower, &text[s..e]);
+            // pronouns and other function words are not the counted noun ("лет 20 тому назад")
+            if crate::check::STOP.contains(&self.lower.as_str()) {
+                break;
+            }
             if let Some(fi) = lex.forms.get(self.lower.as_str()) {
-                return NounCtx { entry: Some(fi.entry), mask: fi.mask, gender: lex.nouns[fi.entry as usize].gender };
+                return NounCtx {
+                    entry: Some(fi.entry),
+                    mask: fi.mask,
+                    gender: lex.nouns[fi.entry as usize].gender,
+                    known: true,
+                    dict: true,
+                    adj_plural,
+                };
             }
             let w = self.lower.as_str();
-            if hop < 2 && is_adjective_like(w) {
+            let lowercase = text[s..e].chars().next().is_some_and(|c| c.is_lowercase());
+            // a dictionary noun in -ей/-ой ("платежей") is not an adjective
+            let dict_noun = lowercase && crate::morph::analyze_noun(w).first().is_some_and(|a| a.paradigm.prior == 100);
+            // "по 30 четвертей человеку": a word that only looks like an adjective is the noun
+            if hop < 2 && is_adjective_like(w) && !dict_noun && !crate::morph::analyze_adj(w).is_empty() {
                 if adj_gender.is_none() {
                     adj_gender = Some(guess_gender(w, q, true));
                 }
+                adj_plural |= ["ых", "их", "ые", "ие", "ыми", "ими"].iter().any(|e| w.ends_with(e));
                 p = e;
                 continue;
             }
@@ -681,9 +873,19 @@ impl<'t> Engine<'t> {
             if w.chars().count() <= 2 || lex.preps.contains_key(w) {
                 break;
             }
-            return NounCtx { entry: None, mask: guess_mask(w), gender: guess_gender(w, q, false) };
+            // "3 раб. дня": an abbreviation is not analysed
+            // (a dot that ends the sentence does not make an abbreviation)
+            let abbreviated = self.b.get(e) == Some(&b'.') && next_nonspace_char(text, e + 1).is_some_and(|c| c.is_lowercase());
+            if lowercase && !abbreviated {
+                // an unambiguous plural ending ("межам", "лошадьми") outweighs an analysis that disagrees with it
+                let ending = guess_mask(w);
+                if let Some((mask, gender)) = morph_noun(w, gov).filter(|(m, _)| ending.is_empty() || m.0 & ending.0 != 0) {
+                    return NounCtx { entry: None, mask, gender, known: true, dict: dict_noun, adj_plural };
+                }
+            }
+            return NounCtx { entry: None, mask: guess_mask(w), gender: guess_gender(w, q, false), known: false, dict: false, adj_plural };
         }
-        NounCtx { entry: None, mask: FormMask::default(), gender: adj_gender.unwrap_or(Gender::M) }
+        NounCtx { entry: None, mask: FormMask::default(), gender: adj_gender.unwrap_or(Gender::M), known: false, dict: false, adj_plural }
     }
 
     /// Should the dot after an abbreviation ending at `tok_end` be swallowed?

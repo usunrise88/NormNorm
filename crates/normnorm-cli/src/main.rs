@@ -29,6 +29,7 @@ OPTIONS:
         --no-acronyms       do not expand acronyms (ТЭЦ, СГК, ...)
         --no-phone-pauses   no commas between groups of digits in phone numbers
         --translit-latin    roughly transliterate unknown Latin words (known words/acronyms/URLs are always read)
+        --read-versions     read \"версия 2.14.3\" as \"два точка четырнадцать точка три\" (default: left as written)
         --street-numerals-nom  read \"пл. 40 лет Октября\" as \"сорок лет\" (default: genitive, \"сорока лет\")
 
 STAGES (run after the core, grammar first):
@@ -106,6 +107,7 @@ fn parse_args() -> Result<Args, String> {
             "--no-phone-pauses" => a.opts.phone_pauses = false,
             "--translit-latin" => a.opts.translit_latin = true,
             "--street-numerals-nom" => a.opts.street_numerals_genitive = false,
+            "--read-versions" => a.opts.read_versions = true,
             "--grammar" => a.opts.grammar = it.next().ok_or("--grammar needs off, check or fix")?.parse()?,
             "--orthoepy" => a.opts.orthoepy = it.next().ok_or("--orthoepy needs off, safe or full")?.parse()?,
             "--fix-threshold" => {
