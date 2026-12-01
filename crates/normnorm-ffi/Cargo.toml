@@ -1,0 +1,14 @@
+[package]
+name = "normnorm-ffi"
+description = "C interface of NormNorm for Python (ctypes) and other languages: one shared library, no dependencies"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+# cdylib: the shared library that Python loads; rlib: so that the tests of this crate can call the functions
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+normnorm = { path = "../normnorm" }

@@ -1145,7 +1145,8 @@ impl<'t> Engine<'t> {
         }
         let omit = self.opts.omit_one_thousand;
         self.tmp.clear();
-        self.tmp.push_str("номер");
+        let word = self.number_word(i);
+        self.tmp.push_str(word);
         let mut it = token.char_indices().peekable();
         while let Some((off, c)) = it.next() {
             self.tmp.push(' ');

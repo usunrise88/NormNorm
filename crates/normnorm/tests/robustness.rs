@@ -289,6 +289,22 @@ fn long_documents_stay_linear() {
     assert!(large < small * 24 + std::time::Duration::from_millis(200), "2000 lines: {small:?}, 16000 lines: {large:?}");
 }
 
+/// A no-break space is two bytes: the orthoepy stage used to cut a word out of the text one byte too early.
+#[test]
+fn multibyte_spaces_do_not_panic_in_the_stages() {
+    let n = Normalizer::with_options(normnorm::Options {
+        orthoepy: normnorm::OrthoepyMode::Full,
+        grammar: normnorm::GrammarMode::Fix,
+        agreement: normnorm::AgreementMode::Fix,
+        ..normnorm::Options::default()
+    });
+    for space in ["\u{a0}", "\u{202f}", "\u{2009}", "\u{3000}"] {
+        let text = format!("abc{space}что{space}его{space}конечно{space}нет{space}5{space}дней.");
+        let r = n.process(&text);
+        assert!(r.text.contains("што"), "{space:?}: {}", r.text);
+    }
+}
+
 struct Lcg(u64);
 
 impl Lcg {
