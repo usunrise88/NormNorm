@@ -78,3 +78,38 @@ fn report_marks_uncertain_edits_and_warnings() {
     let r = n.normalize_report("лицевой счёт 123456789");
     assert!(r.edits.iter().any(|e| e.uncertain), "spelled identifiers must be flagged");
 }
+
+#[test]
+fn core_off_leaves_the_text_alone_and_the_later_stages_independent() {
+    use normnorm::{GrammarMode, OrthoepyMode, Stage};
+    let off = |f: &dyn Fn(&mut Options)| with(|o| {
+        o.core = false;
+        f(o)
+    });
+    // the core alone: nothing is read, nothing is reported
+    let n = off(&|_| {});
+    assert_eq!(n.normalize("Остался 1 час, 15 мин. 31.11.2026"), "Остался 1 час, 15 мин. 31.11.2026");
+    let r = n.normalize_report("в размере 16286,82 руб.");
+    assert_eq!(r.output, "в размере 16286,82 руб.");
+    assert!(r.edits.is_empty() && r.warnings.is_empty());
+    let r = n.process("Зеленый СГК 5 лет");
+    assert_eq!(r.text, "Зеленый СГК 5 лет");
+    assert!(r.edits.is_empty());
+
+    // orthoepy alone: digits stay digits, the word is respelled
+    let n = off(&|o| o.orthoepy = OrthoepyMode::Safe);
+    let r = n.process("Его 5 лет");
+    assert_eq!(r.text, "Ево 5 лет");
+    assert_eq!(r.source_text, "Его 5 лет");
+    assert!(r.edits.iter().all(|e| e.stage == Stage::Orthoepy), "{:?}", r.edits);
+
+    // grammar alone works on the words that are already written
+    let n = off(&|o| o.grammar = GrammarMode::Fix);
+    let r = n.process("У вас пять задолженности");
+    assert_eq!(r.text, "У вас пять задолженностей");
+    assert!(r.edits.iter().all(|e| e.stage == Stage::Grammar), "{:?}", r.edits);
+
+    // the default stays on
+    assert_eq!(Normalizer::new().normalize("1 час"), "один час");
+    assert!(Options::default().core);
+}

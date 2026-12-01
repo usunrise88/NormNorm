@@ -11,6 +11,9 @@ use crate::text::*;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
+    /// Run the core (numbers, dates, money, addresses, abbreviations, acronyms, ё). Off: the core leaves the text
+    /// alone, so that the grammar and orthoepy stages can run on their own. On by default.
+    pub core: bool,
     /// Read 1000..1999 as "тысяча ..." instead of "одна тысяча ...".
     pub omit_one_thousand: bool,
     /// Read a bare decimal with two fraction digits after money-context words
@@ -41,6 +44,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
+            core: true,
             omit_one_thousand: false,
             unitless_money: true,
             strict_dates: false,
@@ -342,16 +346,17 @@ impl<'t> Engine<'t> {
             capitalize_first(&mut self.tmp, 0);
         }
         let need_after = char_at(self.text, e).is_some_and(|c| c.is_alphanumeric());
+        // The spaces this edit puts around its words belong to it: the edit is then the whole difference between input and output.
         let w = self.out.begin(s);
+        let o0 = w.len();
         if w.chars().next_back().is_some_and(|c| c.is_alphanumeric()) && self.tmp.chars().next().is_some_and(|c| c.is_alphanumeric()) {
             w.push(' ');
         }
-        let o0 = w.len();
         w.push_str(&self.tmp);
-        let o1 = w.len();
         if need_after {
             w.push(' ');
         }
+        let o1 = w.len();
         self.out.end(e);
         if let Some(v) = &mut self.edits {
             v.push(Edit { src: s..e, out: o0..o1, rule, uncertain });

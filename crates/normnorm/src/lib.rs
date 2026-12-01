@@ -13,7 +13,8 @@
 //! following noun, neighbouring month names, ...). It needs no external data
 //! at run time — all dictionaries are embedded.
 //!
-//! Two opt-in stages run after the core (see [`Normalizer::process`]):
+//! Two opt-in stages run after the core (see [`Normalizer::process`]); the core itself can be switched off
+//! (`Options::core`) so that each of the three stages works on its own:
 //! **grammar** (`off | check | fix`) checks case and ending agreement, and **orthoepy**
 //! (`off | safe | full`) respells words into their spoken form for TTS engines that only see
 //! spelling («его» → «ево», «что» → «што», «учится» → «учица»).
@@ -87,6 +88,9 @@ impl Normalizer {
     /// Returns the input unchanged (borrowed) if there was nothing to do.
     pub fn normalize<'a>(&self, text: &'a str) -> Cow<'a, str> {
         if self.opts.grammar == GrammarMode::Off && self.opts.orthoepy == OrthoepyMode::Off {
+            if !self.opts.core {
+                return Cow::Borrowed(text);
+            }
             let mut e = Engine::new(default_lexicon(), self.opts, text, false);
             e.run();
             return e.finish().0;
@@ -133,12 +137,37 @@ impl Normalizer {
 
     /// Like [`normalize`](Self::normalize) for the core stage only, but also reports every edit and warning.
     /// [`process`](Self::process) reports all stages.
+    /// With `Options::core` off the report is the input itself, with no edits.
     pub fn normalize_report(&self, text: &str) -> Report {
+        if !self.opts.core {
+            return Report { output: text.to_string(), edits: Vec::new(), warnings: Vec::new() };
+        }
         let mut e = Engine::new(default_lexicon(), self.opts, text, true);
         e.run();
         let (out, edits, warnings) = e.finish();
         Report { output: out.into_owned(), edits, warnings }
     }
+}
+
+/// Written abbreviations the core knows (units, addresses, stand-alone ones), lowercase, each with a trailing dot,
+/// sorted and without duplicates: `["г.", "коп.", "руб.", "тел.", ...]`. A sentence splitter that is going to feed the
+/// normalizer must not cut after them (`1753 р. 35 к.`). Keys with a space inside and symbols (`$`, `%`, `°`) are left out.
+pub fn abbreviations() -> Vec<String> {
+    let lex = default_lexicon();
+    let mut out: Vec<String> = lex
+        .abbr
+        .keys()
+        .chain(lex.unit_abbr.keys())
+        .chain(lex.addr.keys())
+        .filter(|k| k.chars().any(char::is_alphabetic) && !k.chars().any(char::is_whitespace))
+        .map(|k| {
+            let k = k.to_lowercase();
+            if k.ends_with('.') { k } else { format!("{k}.") }
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Normalizes `text` with default options.
