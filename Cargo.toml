@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/normnorm", "crates/normnorm-cli"]
+members = ["crates/normnorm", "crates/normnorm-cli", "crates/normnorm-py"]
+# the Python bindings are built by maturin (crates/normnorm-py/README), not by a plain `cargo build`
+default-members = ["crates/normnorm", "crates/normnorm-cli"]
 
 [workspace.package]
 version = "0.1.0"

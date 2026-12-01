@@ -82,7 +82,7 @@ cat in.txt | ./target/release/normnorm               # stdin → stdout
 ./target/release/normnorm --bench 20000 -f in.txt    # скорость (stderr)
 ```
 
-Опции: `--omit-one-thousand`, `--no-unitless-money`, `--strict-dates`, `--no-yo`, `--no-acronyms`,
+Опции: `--no-core` (пропустить ядро: этапы grammar и orthoepy работают сами), `--omit-one-thousand`, `--no-unitless-money`, `--strict-dates`, `--no-yo`, `--no-acronyms`,
 `--no-phone-pauses`, `--translit-latin`, `--street-numerals-nom`, `--lines`; этапы: `--grammar off|check|fix`,
 `--fix-threshold X`, `--orthoepy off|safe|full`, `--lexicon FILE`, `--source-text` (см. `normnorm --help`).
 С `--explain` печатаются правки всех этапов, находки grammar и пропущенные места.
@@ -99,6 +99,35 @@ let report = n.normalize_report("1753 р. 35 к."); // + список право
 ```
 
 Зависимостей нет (только `std`); словари вшиты через `include_str!`.
+
+Три этапа независимы: `Options.core` (по умолчанию `true`) выключает ядро, и тогда `grammar` и `orthoepy` работают на
+тексте как он есть (`Normalizer::with_options(Options { core: false, orthoepy: OrthoepyMode::Safe, ..Options::default() })`).
+Правки каждого этапа (`NormResult::edits`) — это вся разница между входом этапа и его выходом: отступы-пробелы, которые
+правило ставит вокруг слов, входят в правку, так что замена `before` на `after` по диапазонам всегда собирает выход.
+`normnorm::abbreviations()` отдаёт написанные сокращения со знаком точки (для резки на предложения).
+
+## Python
+
+`crates/normnorm-py` — колесо `normnorm` (PyO3, `abi3-py312`: один файл для CPython 3.12 и новее):
+
+```python
+import normnorm
+r = normnorm.process("Что у вас 5 задолженности?", core=True, grammar="fix", grammar_threshold=0.8, orthoepy="safe")
+r["text"]         # «Што у вас пять задолженностей?»
+r["source_text"]  # после grammar, до orthoepy
+r["edits"]        # [{"stage": "core"|"grammar"|"orthoepy", "start", "end", "before", "after", "rule_id", "confidence"}, ...]
+normnorm.abbreviations()  # ["г.", "коп.", "р.", ...]
+normnorm.version()
+```
+
+`start`/`end` — индексы в **символах** (не в байтах) текста, который получил этап: вход для `core`, выход ядра для
+`grammar`, `source_text` для `orthoepy`. Правки этапа идут по возрастанию и не пересекаются. Сборка и проверка:
+
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install maturin pytest
+cd crates/normnorm-py && ../../.venv/bin/maturin develop --release && cd ../.. && .venv/bin/python -m pytest crates/normnorm-py/tests
+../.venv/bin/maturin build --release --compatibility manylinux_2_28 -m crates/normnorm-py/Cargo.toml   # колесо в target/wheels
+```
 
 ## Скорость
 
@@ -122,6 +151,7 @@ let report = n.normalize_report("1753 р. 35 к."); // + список право
 crates/normnorm/        библиотека: engine.rs (контекст и падежи), numerals.rs (склонение), rules/*, data/*.tsv;
                         pipeline.rs (этапы), check.rs (grammar), orthoepy.rs, morph.rs (морфология), names.rs (ФИО)
 crates/normnorm-cli/    бинарник `normnorm`
+crates/normnorm-py/     колесо Python `normnorm` (PyO3, maturin; не входит в `cargo build` по умолчанию)
 tests/golden/           эталонные пары «вход / ожидаемый выход»
 docs/DESIGN.md          архитектура, решения, дорожная карта
 ```
