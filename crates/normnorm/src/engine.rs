@@ -36,6 +36,17 @@ pub struct Options {
     /// Read version numbers after "версия"/"релиз" part by part ("версия два точка четырнадцать точка три");
     /// On by default; off: left as written. Other chains like "1.0.1" are always read.
     pub read_versions: bool,
+    /// Leave tags (`<break time="1s"/>`) and placeholders (`{name}`) exactly as written, whatever the stages would make of
+    /// the numbers and words inside them. Off by default.
+    pub skip_markup: bool,
+    /// The core normalization of numbers, dates, abbreviations and the rest. On by default; off: only the stages below run.
+    pub core: bool,
+    /// Case and gender agreement, a stage of its own over a morphological dictionary. Off by default.
+    pub agreement: crate::agreement::AgreementMode,
+    /// Which checks of the agreement stage run (all by default).
+    pub agreement_rules: crate::agreement::AgreementRules,
+    /// The gender of the voice that speaks the text; the agreement stage makes "я понял" / "рада помочь" match it.
+    pub speaker: Option<crate::agreement::SpeakerGender>,
     /// Grammar stage: check (and fix) case and ending agreement. Off by default.
     pub grammar: crate::check::GrammarMode,
     /// Minimal confidence for an auto-fix in `GrammarMode::Fix`.
@@ -56,6 +67,11 @@ impl Default for Options {
             translit_latin: false,
             street_numerals_genitive: true,
             read_versions: true,
+            skip_markup: false,
+            core: true,
+            agreement: crate::agreement::AgreementMode::Off,
+            agreement_rules: crate::agreement::AgreementRules::ALL,
+            speaker: None,
             grammar: crate::check::GrammarMode::Off,
             grammar_fix_threshold: 0.8,
             orthoepy: crate::orthoepy::OrthoepyMode::Off,
@@ -458,6 +474,28 @@ impl<'t> Engine<'t> {
         (self.out.finish(), edits, self.warnings)
     }
 
+    /// "номер" in the case the preposition before "№" asks for: "к № 3" is "к номеру", "до № 15" is "до номера".
+    ///
+    /// Only a preposition that settles the case is believed: "в", "на", "за", "под" may ask for the accusative or for
+    /// another case ("на № 5" is a phone to call as often as a place to stand on), and "с" may ask for the genitive or
+    /// the instrumental; there the nominative, which is also the accusative, is kept.
+    pub(crate) fn number_word(&mut self, i: usize) -> &'static str {
+        let gov = self.governor(i);
+        let case = match gov.map(|p| p.word) {
+            Some("по") => Case::Dat,
+            Some("в" | "на" | "за" | "под") => Case::Nom,
+            Some("с") if resolve_case(gov, FormMask::default()) != Case::Ins => Case::Nom,
+            _ => resolve_case(gov, FormMask::default()),
+        };
+        match case {
+            Case::Gen => "номера",
+            Case::Dat => "номеру",
+            Case::Ins => "номером",
+            Case::Prep => "номере",
+            _ => "номер",
+        }
+    }
+
     /// Does a sentence start at `s` (after "слово." / "!" / "?")? The start of the text does not count.
     fn starts_sentence(&self, s: usize) -> bool {
         let text = self.text;
@@ -644,7 +682,8 @@ impl<'t> Engine<'t> {
                     continue;
                 }
                 self.tmp.clear();
-                self.tmp.push_str("номер");
+                let word = self.number_word(i);
+                self.tmp.push_str(word);
                 self.emit(Rule::Symbol, i, i + len, false);
             } else if ch == '§' {
                 if let Some(e) = self.rule_section_sign(i, len) {

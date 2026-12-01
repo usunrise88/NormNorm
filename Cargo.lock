@@ -12,3 +12,10 @@ version = "0.1.0"
 dependencies = [
  "normnorm",
 ]
+
+[[package]]
+name = "normnorm-ffi"
+version = "0.1.0"
+dependencies = [
+ "normnorm",
+]

@@ -34,6 +34,11 @@ OPTIONS:
         --street-numerals-nom  read \"пл. 40 лет Октября\" as \"сорок лет\" (default: genitive, \"сорока лет\")
 
 STAGES (run after the core, grammar first):
+        --agreement MODE    off | check | fix: case and gender endings over the OpenCorpora dictionary (default off)
+        --agreement-rules LIST  phrases,numerals,verbs,pronouns,predicates,relative (default: all)
+        --speaker GENDER    female | male: the voice speaking the text, for \"я поняла\" / \"рад помочь\" (with --agreement)
+        --no-core           skip number and abbreviation normalization: only the stages run
+        --skip-markup       leave <tags> (SSML) and {placeholders} exactly as written
         --grammar MODE      off | check | fix: case and ending agreement (default off);
                             check reports findings with --explain, fix applies the confident ones
         --fix-threshold X   minimal confidence for an auto-fix (default 0.8)
@@ -112,6 +117,11 @@ fn parse_args() -> Result<Args, String> {
             "--translit-latin" => a.opts.translit_latin = true,
             "--street-numerals-nom" => a.opts.street_numerals_genitive = false,
             "--keep-versions" => a.opts.read_versions = false,
+            "--agreement" => a.opts.agreement = it.next().ok_or("--agreement needs off, check or fix")?.parse()?,
+            "--agreement-rules" => a.opts.agreement_rules = it.next().ok_or("--agreement-rules needs a list")?.parse()?,
+            "--speaker" => a.opts.speaker = Some(it.next().ok_or("--speaker needs female or male")?.parse()?),
+            "--no-core" => a.opts.core = false,
+            "--skip-markup" => a.opts.skip_markup = true,
             "--grammar" => a.opts.grammar = it.next().ok_or("--grammar needs off, check or fix")?.parse()?,
             "--orthoepy" => a.opts.orthoepy = it.next().ok_or("--orthoepy needs off, safe or full")?.parse()?,
             "--fix-threshold" => {
@@ -147,6 +157,7 @@ fn explain(n: &Normalizer, text: &str) {
     for e in &r.edits {
         let stage = match e.stage {
             Stage::Core => "core",
+            Stage::Agreement => "agreement",
             Stage::Grammar => "grammar",
             Stage::Orthoepy => "orthoepy",
         };
@@ -174,7 +185,8 @@ fn explain(n: &Normalizer, text: &str) {
             i.rule_id,
             i.span.start,
             i.span.end,
-            &r.source_text[i.span.clone()],
+            // the span is in the input of the stage that found it: it need not be a boundary of the final text
+            r.source_text.get(i.span.clone()).unwrap_or("…"),
             sugg,
             i.confidence,
             i.message

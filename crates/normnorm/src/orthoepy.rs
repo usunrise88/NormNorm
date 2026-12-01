@@ -185,7 +185,8 @@ const OGO_EXCLUDE: &[&str] = &[
 
 /// Is the word part of something that must stay verbatim (an e-mail, a URL, a code, mixed scripts)?
 fn in_verbatim_chunk(text: &str, ws: usize, we: usize) -> bool {
-    let start = text[..ws].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+    // a no-break space is two bytes: step over the whole character
+    let start = text[..ws].char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
     let end = text[we..].find(char::is_whitespace).map_or(text.len(), |i| we + i);
     text[start..end]
         .chars()
