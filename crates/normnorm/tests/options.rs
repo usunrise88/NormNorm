@@ -64,6 +64,14 @@ fn street_numerals() {
 }
 
 #[test]
+fn versions() {
+    let s = "Версия 1.10.12 и патч 1.0.1.";
+    assert_eq!(Normalizer::new().normalize(s), "Версия один точка десять точка двенадцать и патч один точка ноль точка один.");
+    // kept verbatim after "версия" only
+    assert_eq!(with(|o| o.read_versions = false).normalize(s), "Версия 1.10.12 и патч один точка ноль точка один.");
+}
+
+#[test]
 fn translit_latin() {
     assert_eq!(Normalizer::new().normalize("Altai"), "Altai");
     assert_eq!(with(|o| o.translit_latin = true).normalize("altai"), "алтай");

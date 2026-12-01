@@ -275,11 +275,18 @@ fn deep_chains_do_not_overflow_the_stack() {
 #[test]
 fn long_documents_stay_linear() {
     let n = Normalizer::new();
-    let text = "Он писал (там же, стр. 5) и на стр. 7, д. 3, стр. 1. ".repeat(10_000);
-    let start = std::time::Instant::now();
-    let _ = n.normalize(&text);
-    let elapsed = start.elapsed();
-    assert!(elapsed.as_secs() < 5, "{} bytes took {elapsed:?}", text.len());
+    // one long line: page cues, addresses and units are the rules that look around their match
+    let unit = "Он писал (там же, стр. 5) и на стр. 7, д. 3, стр. 1, ток 10 А и 5 кг, штаб 4-й армии. ";
+    let time = |repeats: usize| {
+        let text = unit.repeat(repeats);
+        let start = std::time::Instant::now();
+        let _ = n.normalize(&text);
+        start.elapsed()
+    };
+    let small = time(2_000);
+    let large = time(16_000);
+    // eight times the text: about eight times the time when linear, about sixty-four when quadratic
+    assert!(large < small * 24 + std::time::Duration::from_millis(200), "2000 lines: {small:?}, 16000 lines: {large:?}");
 }
 
 struct Lcg(u64);

@@ -68,7 +68,7 @@ struct Tok {
 }
 
 /// Words that are never the noun or adjective of a phrase.
-const STOP: &[&str] = &[
+pub(crate) const STOP: &[&str] = &[
     "я",
     "ты",
     "он",
@@ -374,6 +374,60 @@ const STOP: &[&str] = &[
     "одних",
     "одними",
     "одну",
+    "сию",
+    "вследствие",
+    "ввиду",
+    "насчёт",
+    "насчет",
+    "посредством",
+    "наподобие",
+    "прочим",
+    "некоторые",
+    "некоторых",
+    "некоторым",
+    "некоторыми",
+    "которого",
+    "которому",
+    "которым",
+    "котором",
+    "которых",
+    "которыми",
+    "которую",
+    "которой",
+    "нее",
+    "неё",
+    "нею",
+    "собою",
+    "тобою",
+    "мною",
+    "сем",
+    "сём",
+    "сей",
+    "сия",
+    "сие",
+    "сего",
+    "сему",
+    "сим",
+    "тою",
+    "этою",
+    "всею",
+    "своею",
+    "моею",
+    "твоею",
+    "разве",
+    "было",
+    "будет",
+    "будут",
+    "быть",
+    "есть",
+    "нет",
+    "мол",
+    "якобы",
+    "будто",
+    "вроде",
+    "чуть",
+    "едва",
+    "уж",
     "другой",
     "другая",
     "другое",
@@ -413,6 +467,53 @@ const STOP: &[&str] = &[
     "нужны",
 ];
 
+/// Stems of time nouns: after a number they also form dates and ordinals ("16 дня", "6 года").
+const TIME_NOUNS: &[&str] = &["дн", "день", "год", "лет", "месяц", "недел", "час", "минут", "секунд", "сут", "век", "числ"];
+
+/// Nouns of common gender: an adjective of either gender agrees with them.
+const COMMON_GENDER: &[&str] = &[
+    "глава",
+    "главы",
+    "главе",
+    "главу",
+    "главой",
+    "судья",
+    "судьи",
+    "судье",
+    "судью",
+    "судьёй",
+    "коллега",
+    "коллеги",
+    "коллеге",
+    "коллегу",
+    "коллегой",
+    "сирота",
+    "сироты",
+    "сироте",
+    "сироту",
+    "сиротой",
+    "староста",
+    "старосты",
+    "старосте",
+    "старосту",
+    "старостой",
+    "владыка",
+    "владыки",
+    "владыке",
+    "владыку",
+    "владыкой",
+    "голова",
+    "головы",
+    "голове",
+    "голову",
+    "головой",
+    "умница",
+    "бедняга",
+    "левша",
+    "правша",
+    "задира",
+];
+
 /// Prepositions and the cases they govern (n g d a i p).
 const PREPS: &[(&str, &str)] = &[
     ("без", "g"),
@@ -421,14 +522,9 @@ const PREPS: &[(&str, &str)] = &[
     ("из", "g"),
     ("от", "g"),
     ("у", "g"),
-    ("около", "g"),
-    ("после", "g"),
     ("кроме", "g"),
     ("против", "g"),
-    ("вокруг", "g"),
     ("среди", "g"),
-    ("мимо", "g"),
-    ("возле", "g"),
     ("вместо", "g"),
     ("ради", "g"),
     ("из-за", "g"),
@@ -514,7 +610,6 @@ fn numeral(w: &str) -> Option<Q> {
         | "семьсот"
         | "восемьсот"
         | "девятьсот"
-        | "несколько"
         | "тысяч"
         | "миллионов"
         | "миллиардов" => Q::Many,
@@ -780,7 +875,7 @@ fn content_ok(t: &Tok) -> bool {
 }
 
 /// Adjective endings that nouns do not have; a word ending so is taken as a modifier.
-fn distinct_adj(w: &str) -> bool {
+pub(crate) fn distinct_adj(w: &str) -> bool {
     let n = w.chars().count();
     n >= 4
         && (["ый", "ые", "ого", "ому", "ую", "ыми", "ых", "ое", "юю", "яя"].iter().any(|e| w.ends_with(e))
@@ -805,8 +900,12 @@ fn noun_slots(a: &NounAnalysis, locative: bool) -> Vec<(Slot, Case)> {
     let mut v = Vec::new();
     for &(pl, c) in &a.readings {
         v.push((Slot::of(a.paradigm.gender, pl), c));
-        if locative && !pl && c == Case::Dat && a.paradigm.gender == Gender::M {
-            v.push((Slot::M, Case::Prep));
+        if !pl && c == Case::Dat && a.paradigm.gender == Gender::M {
+            // the 2nd locative "в лесу" and the 2nd genitive "из дому", "без толку"
+            if locative {
+                v.push((Slot::M, Case::Prep));
+            }
+            v.push((Slot::M, Case::Gen));
         }
     }
     v
@@ -885,6 +984,9 @@ impl Ctx<'_> {
             let next_ok = k + 1 < self.toks.len() && self.toks[k + 1].joined && content_ok(&self.toks[k + 1]);
             let modifier = distinct_adj(&t.lower)
                 || (next_ok
+                    // "случая", "края" are genitives of nouns in -й far more often than feminine adjectives
+                    && !t.lower.ends_with("ая")
+                    && !t.lower.ends_with("яя")
                     && !distinct_adj(&self.toks[k + 1].lower)
                     && !analyze_adj(&t.lower).is_empty()
                     && noun_group(&t.lower).1 < 85
@@ -930,6 +1032,13 @@ impl Ctx<'_> {
             let Some((mods, h)) = self.phrase_from(i + 1) else { continue };
             if LABEL_HEADS.contains(&self.toks[h].lower.as_str())
                 || SYMBOL_WORDS.contains(&self.toks[h].lower.as_str())
+                // "16 дня июня", "6 года", "80 октября" in old texts are dates (ordinals): time nouns and months are left alone
+                || TIME_NOUNS.iter().any(|t| self.toks[h].lower.starts_with(t))
+                || crate::text::month_index(&self.toks[h].lower).is_some()
+                // "оба убежали", "четыре построен": a verb or a short participle, not the counted noun
+                || past_form(&self.toks[h].lower).is_some()
+                || (["ен", "ан", "ён", "ян"].iter().any(|e| self.toks[h].lower.ends_with(e))
+                    && noun_group(&self.toks[h].lower).1 < 100)
                 || distinct_adj(&self.toks[h].lower)
                 || self.toks[i + 1..=h].iter().any(|t| is_ordinal_word(&t.lower))
             {
@@ -939,7 +1048,22 @@ impl Ctx<'_> {
             if group.is_empty() || best < 75 {
                 continue;
             }
+            // "сто высоты", "двенадцать золота": a genitive singular after 5+ is an ellipsis or a mass noun, not an error
+            // (dictionary nouns, the template vocabulary, are still checked: "пять задолженности")
+            if q == Q::Many && best < 100 && group.iter().any(|a| a.readings.contains(&(false, Case::Gen))) {
+                continue;
+            }
+            // "семь частными лицами": the noun phrase is oblique, so the numeral is the word in the wrong case
+            if !group.iter().any(|a| a.readings.iter().any(|r| matches!(r.1, Case::Nom | Case::Acc | Case::Gen))) {
+                continue;
+            }
             let mod_rs: Vec<Vec<AdjReading>> = mods.iter().map(|&m| analyze_adj(&self.toks[m].lower)).collect();
+            // the noun itself is right and only a modifier differs ("два нового стиля"): report, do not fix
+            let noun_ok = group.iter().any(|a| match q {
+                Q::One(g) => a.paradigm.gender == g && a.readings.iter().any(|&(pl, c)| !pl && matches!(c, Case::Nom | Case::Acc)),
+                Q::Few(_) => a.readings.contains(&(false, Case::Gen)),
+                Q::Many => a.readings.contains(&(true, Case::Gen)),
+            });
             // what the noun and its modifiers must be
             let ok = group.iter().any(|a| match q {
                 Q::One(g) => {
@@ -1016,7 +1140,10 @@ impl Ctx<'_> {
                 cands.push(c);
             }
             let msg = format!("«{}» does not agree with the numeral «{}»", self.word(h), self.word(i));
-            self.push(i, h, "num_noun", msg, cands, 0.95 * conf);
+            // "оба гости": a nominative plural after 2-4 is old usage rather than a slip; report it, do not fix it
+            let old_plural = matches!(q, Q::Few(_)) && group.iter().any(|a| a.readings.contains(&(true, Case::Nom)));
+            let conf = if (noun_ok && !mods.is_empty()) || old_plural { 0.6f32.min(conf) } else { 0.95 * conf };
+            self.push(i, h, "num_noun", msg, cands, conf);
         }
     }
 
@@ -1026,6 +1153,13 @@ impl Ctx<'_> {
                 continue;
             }
             let Some(cases) = prep_cases(&self.toks[i].lower) else { continue };
+            // "того ради", "чего для": a postposition governs the word before it
+            if i > 0
+                && self.toks[i].joined
+                && (self.toks[i].lower == "ради" || matches!(self.toks[i - 1].lower.as_str(), "чего" | "сего" | "того" | "кого" | "его"))
+            {
+                continue;
+            }
             // a compound preposition or a numeral right after: not ours
             let Some((mods, h)) = self.phrase_from(i + 1) else { continue };
             if self.toks[i + 1..=h].iter().any(|t| is_number_word(&t.lower) || is_ordinal_word(&t.lower)) {
@@ -1040,6 +1174,22 @@ impl Ctx<'_> {
                 continue;
             }
             // "с ремонтом лифт ...": the first word may itself be the governed noun, and the next word starts a clause
+            // "у русских превосходство", "из многих мнения": a plural adjective that already fits the preposition is its
+            // object (substantivized); the next word starts another phrase
+            let substantivized = mods
+                .first()
+                .is_some_and(|&m| analyze_adj(&self.toks[m].lower).iter().any(|r| r.slot == Slot::Pl && cases.contains(&r.case)));
+            if substantivized {
+                continue;
+            }
+            // "от прежнего отягощением", "мирного учёного времён": the modifiers already fit the preposition and the
+            // next word is an oblique complement of them, not their head
+            let mods_fit = !mods.is_empty()
+                && cases.iter().any(|&c| mods.iter().all(|&m| analyze_adj(&self.toks[m].lower).iter().any(|r| r.case == c)));
+            let head_oblique = group.iter().any(|a| a.readings.iter().any(|r| !matches!(r.1, Case::Nom | Case::Acc)));
+            if mods_fit && head_oblique {
+                continue;
+            }
             let noun_alt = mods.iter().any(|&m| {
                 !distinct_adj(&self.toks[m].lower)
                     && noun_group(&self.toks[m].lower)
@@ -1123,12 +1273,21 @@ impl Ctx<'_> {
                 continue;
             }
             let (group, best) = noun_group(&ht.lower);
-            if group.is_empty() || best < 75 {
+            // only nouns the morphology is sure about, and never common-gender ones ("полноправным главой")
+            if group.is_empty() || best < 85 || COMMON_GENDER.contains(&ht.lower.as_str()) {
                 continue;
             }
             let rs = analyze_adj(&t.lower);
             let ok = group.iter().any(|a| noun_slots(a, false).iter().any(|&(s, c)| adj_has(&rs, s, c)));
             if ok {
+                continue;
+            }
+            // a mismatch is an agreement error only when both words can stand in the same direct case
+            // ("новый задолженность"); otherwise the adjective governs the noun ("убитого отцом", "противные государству")
+            let same_direct_case = [Case::Nom, Case::Acc]
+                .iter()
+                .any(|&c| rs.iter().any(|r| r.case == c) && group.iter().any(|a| a.readings.iter().any(|r| r.1 == c)));
+            if !same_direct_case {
                 continue;
             }
             let adj_cases: Vec<Case> = rs.iter().map(|r| r.case).collect();
@@ -1220,6 +1379,8 @@ fn case_names(cs: &[Case]) -> String {
 }
 
 const PAST_STOP: &[&str] = &[
+    "издали",
+    "вдали",
     "стол",
     "пол",
     "угол",

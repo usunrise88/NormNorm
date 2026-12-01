@@ -32,6 +32,8 @@ EVAL_UPDATE=1 cargo test --release --test eval            # accept the new state
 A reference is not the truth. Part of the mismatches are style: they read "грамм" where we read "граммов", "девяти часов ноля
 минут" where we read "девяти часов", and keep "с" after a number when it is ambiguous, where we decide between seconds and
 pages. Chains like "123-45-67" and versions are read by us and left alone by damga (two cases moved out of its golden file).
+Two of their references are deliberately not followed: "на 3 день" is read "на третий день" (they keep "три день"), and after
+"стоят" the amount is accusative ("одну копейку").
 
 ### Scores
 
@@ -39,7 +41,7 @@ pages. Chains like "123-45-67" and versions are read by us and left alone by dam
 |---|---:|---:|
 | ru-normalizr modern (60) | 38 | 48 |
 | ru-normalizr phones (26) | 12 | 14 |
-| ru-normalizr regressions (1163) | 545 | 672 |
+| ru-normalizr regressions (1163) | 545 | 709 |
 | damga (210) | 175 | 173 |
 
 For comparison, ru-normalizr 1.3.0 itself scored 140 (loose) on damga; on its own sets it is the reference by construction.
@@ -51,7 +53,7 @@ Classes of mismatches that remain (see `EVAL_REPORT`), roughly by size:
 * book material: footnote numbers glued to words, the case and ordinals of page references ("на странице двадцать первой",
   "стр. 5–6" as "страницы с пятой по шестую"), old calendar years "7092 (1582)", pre-reform spelling,
   hyphenation across lines, CAPS headings, list markers "1)";
-* Roman numerals in contexts not covered yet; abbreviations that need an agreeing adjective ("гос.", "св.");
+* Roman numerals in contexts not covered yet; abbreviations that need an agreeing adjective not in our list ("св.");
 * measurements after a parameter noun or a landmark ("при температуре 660 °C", "в 200 м от реки"), cardinal case after
   "равно", times with seconds, degrees-minutes-seconds, mixed fractions "1 1/2";
 * Latin words: we have a word list and rough spelling rules, they use a pronouncing dictionary (IPA);

@@ -171,6 +171,17 @@ const INDECLINABLE: &[&str] = &[
     "сальдо",
     "сабо",
     "кенгуру",
+    "каре",
+    "амплуа",
+    "боа",
+    "буржуа",
+    "антраша",
+    "кутюрье",
+    "конферансье",
+    "портмоне",
+    "рандеву",
+    "декольте",
+    "попурри",
     "шимпанзе",
     "пони",
     "ноу-хау",
@@ -198,6 +209,19 @@ const MASC_A: &[&str] =
 
 /// Masculine nouns in -ь that the suffix rules do not catch.
 const MASC_SOFT: &[&str] = &[
+    "тесть",
+    "зять",
+    "князь",
+    "гость",
+    "вождь",
+    "ферзь",
+    "кремль",
+    "корабль",
+    "журавль",
+    "госпиталь",
+    "писатель",
+    "житель",
+    "родитель",
     "рубль",
     "день",
     "путь",
@@ -356,11 +380,13 @@ fn guess_paradigm(lemma: &str, gender: Option<Gender>, animate: Option<bool>) ->
                 || lemma.ends_with("фь")
                 || lemma.ends_with("мь")
                 || l2.is_some_and(is_sib);
-            let m_like = lemma.ends_with("тель") || lemma.ends_with("арь") || MASC_SOFT.contains(&lemma);
+            // agent nouns "-итель/-атель/-ятель" are masculine; "постель", "метель" are not
+            let agent = ["итель", "атель", "ятель"].iter().any(|e| lemma.ends_with(e));
+            let m_like = agent || lemma.ends_with("арь") || MASC_SOFT.contains(&lemma);
             let infinitive = lemma.ends_with("ть") && l2 == Some('т') && last2(s).is_some_and(is_vowel) && n >= 6 && !strong_f;
             let (g, prior) = match gender {
                 Some(g) => (g, if infinitive { 55 } else { 90 }),
-                None if infinitive => (Gender::F, 45),
+                None if infinitive => (Gender::F, 60),
                 None if strong_f => (Gender::F, 95),
                 None if m_like => (Gender::M, 90),
                 None if f_like => (Gender::F, 80),
@@ -373,7 +399,12 @@ fn guess_paradigm(lemma: &str, gender: Option<Gender>, animate: Option<bool>) ->
             } else {
                 build(s, ["ь", "я", "ю", "ь", "ем", "е"], ["и", "ей", am, "и", ami, ah])
             };
-            Some(mk(b, g, prior))
+            let mut p = mk(b, g, prior);
+            if g == Gender::F {
+                // the old instrumental "-ию" ("смертию", "плотию")
+                p.alt.push((false, Case::Ins, format!("{s}ию")));
+            }
+            Some(p)
         }
         'й' => {
             let s = drop_last(lemma, 1);
@@ -402,8 +433,26 @@ fn guess_paradigm(lemma: &str, gender: Option<Gender>, animate: Option<bool>) ->
             if is_sib(p) || p == 'ц' {
                 b.csg[4] = 60;
             }
-            let prior = if lemma.ends_with("ка") || lemma.ends_with("ица") || lemma.ends_with("ота") { 90 } else { 80 };
-            Some(mk(b, g, prior))
+            let surname_like = ["ова", "ева", "ёва"].iter().any(|e| lemma.ends_with(e)) && n >= 6;
+            let prior = if surname_like {
+                60
+            } else if lemma.ends_with("ица") || lemma.ends_with("ота") {
+                90
+            } else if lemma.ends_with("ка") {
+                // close to the masculine "-к" nouns, whose genitive looks the same ("языка", "переводчика")
+                85
+            } else {
+                80
+            };
+            let mut p = mk(b, g, prior);
+            // the literary instrumental "-ою/-ею" ("женою", "просьбою")
+            let ins = p.forms[0][4].clone();
+            if let Some(st) = ins.strip_suffix("ой") {
+                p.alt.push((false, Case::Ins, format!("{st}ою")));
+            } else if let Some(st) = ins.strip_suffix("ей") {
+                p.alt.push((false, Case::Ins, format!("{st}ею")));
+            }
+            Some(p)
         }
         'я' => {
             let s = drop_last(lemma, 1);
@@ -413,7 +462,35 @@ fn guess_paradigm(lemma: &str, gender: Option<Gender>, animate: Option<bool>) ->
                 return None; // a reflexive verb, not a noun
             }
             if p == 'и' {
-                Some(mk(build(s, ["я", "и", "и", "ю", "ей", "и"], ["и", "й", "ям", "и", "ями", "ях"]), g, 95))
+                // "-ния/-тия/-ствия" are mostly forms of neuter "-ние/-тие/-ствие" (учреждения, развития), except these
+                const IA_NOUNS: &[&str] = &[
+                    "компания",
+                    "кампания",
+                    "линия",
+                    "мания",
+                    "гармония",
+                    "колония",
+                    "агония",
+                    "церемония",
+                    "симфония",
+                    "партия",
+                    "мафия",
+                    "гвардия",
+                    "эпопея",
+                    "династия",
+                    "демократия",
+                    "стихия",
+                    "пародия",
+                    "трагедия",
+                    "комедия",
+                ];
+                let neuter_like =
+                    (lemma.ends_with("ния") || lemma.ends_with("тия") || lemma.ends_with("твия")) && !IA_NOUNS.contains(&lemma);
+                Some(mk(
+                    build(s, ["я", "и", "и", "ю", "ей", "и"], ["и", "й", "ям", "и", "ями", "ях"]),
+                    g,
+                    if neuter_like { 80 } else { 95 },
+                ))
             } else if p == 'ь' {
                 let s2 = drop_last(lemma, 2);
                 let mut b = build(s, ["я", "и", "е", "ю", "ёй", "е"], ["и", "", "ям", "и", "ями", "ях"]);
@@ -429,7 +506,7 @@ fn guess_paradigm(lemma: &str, gender: Option<Gender>, animate: Option<bool>) ->
                 let mut b = build(s, ["я", "и", "е", "ю", "ей", "е"], ["и", "ь", "ям", "и", "ями", "ях"]);
                 let cluster = last2(s).is_some_and(is_cons);
                 b.cpl[1] = if cluster { 45 } else { 70 };
-                Some(mk(b, g, 75))
+                Some(mk(b, g, if matches!(p, 'л' | 'н' | 'р') { 75 } else { 60 }))
             } else {
                 None
             }
@@ -453,7 +530,11 @@ fn guess_paradigm(lemma: &str, gender: Option<Gender>, animate: Option<bool>) ->
             // short participles and adverbs: "отключено", "сделано", "давно"
             let participle =
                 ["но", "то"].iter().any(|e| lemma.ends_with(e)) && last2(s).is_some_and(|c| matches!(c, 'е' | 'а' | 'я' | 'ё' | 'ы' | 'и'));
-            let adverb_like = lemma.ends_with("но") || lemma.ends_with("ко") || lemma.ends_with("ло") && n > 5;
+            let adverb_like = lemma.ends_with("но")
+                || lemma.ends_with("ко")
+                || lemma.ends_with("ло") && n > 5
+                || lemma.ends_with("ово")
+                || lemma.ends_with("ево");
             Some(mk(
                 b,
                 Gender::N,
@@ -472,7 +553,16 @@ fn guess_paradigm(lemma: &str, gender: Option<Gender>, animate: Option<bool>) ->
             let s = drop_last(lemma, 1);
             let p = l2?;
             if p == 'и' {
-                return Some(mk(build(s, ["е", "я", "ю", "е", "ем", "и"], ["я", "й", "ям", "я", "ями", "ях"]), Gender::N, 95));
+                // "служащие", "хорошие": participles and adjectives, not neuter nouns in -ие
+                // ("противоречие", "оружие" are nouns: only -щие/-шие and velar stems are left out)
+                let adjectival = last2(s).is_some_and(|c| matches!(c, 'щ' | 'ш') || is_velar(c))
+                    // "последние", "зимние" are adjectives; nouns have a vowel before "-ние" ("здание", "мнение")
+                    || (lemma.ends_with("ние") && last2(drop_last(s, 1)).is_some_and(is_cons));
+                return Some(mk(
+                    build(s, ["е", "я", "ю", "е", "ем", "и"], ["я", "й", "ям", "я", "ями", "ях"]),
+                    Gender::N,
+                    if adjectival { 40 } else { 95 },
+                ));
             }
             if p == 'ь' {
                 let mut b = build(s, ["е", "я", "ю", "е", "ем", "е"], ["я", "ев", "ям", "я", "ями", "ях"]);
@@ -490,7 +580,7 @@ fn guess_paradigm(lemma: &str, gender: Option<Gender>, animate: Option<bool>) ->
             }
             let mut b = build(s, ["е", "я", "ю", "е", "ем", "е"], ["я", "ей", "ям", "я", "ями", "ях"]);
             b.cpl[1] = 70;
-            Some(mk(b, Gender::N, if matches!(p, 'л' | 'р') { 55 } else { 35 }))
+            Some(mk(b, Gender::N, if matches!(p, 'л' | 'р') { 65 } else { 35 }))
         }
         c if is_cons(c) => {
             // masculine, hard or sibilant/ц stem; "-ец" has a fleeting vowel ("отец" -> "отца")
@@ -527,12 +617,16 @@ fn guess_paradigm(lemma: &str, gender: Option<Gender>, animate: Option<bool>) ->
             if sl == 'ц' {
                 b.cpl[1] = 50;
             }
-            let odd_end = matches!(c, 'ъ')
-                || (is_cons(c)
-                    && l2.is_some_and(is_cons)
-                    && !matches!(l2, Some('н' | 'р' | 'л' | 'с' | 'т' | 'д' | 'м' | 'в' | 'б' | 'п')));
+            // three consonants at the end ("*стрк") are not a Russian noun ending; "-кт", "-нт", "-ст" are
+            let odd_end = matches!(c, 'ъ') || (is_cons(c) && l2.is_some_and(is_cons) && last2(drop_last(lemma, 1)).is_some_and(is_cons));
+            // "участников" is a genitive plural far more often than a noun (or surname) in -ов
+            let gen_pl_like = (["ов", "ев", "ёв"].iter().any(|e| lemma.ends_with(e)) && n >= 5)
+                // "запорожцам", "верстах" as a nominative: almost always a plural form instead
+                || (["ам", "ям", "ах", "ях"].iter().any(|e| lemma.ends_with(e)) && n >= 5);
             let prior = if fleeting {
                 70
+            } else if gen_pl_like {
+                60
             } else if odd_end {
                 65
             } else {
@@ -590,6 +684,12 @@ fn dict_inner() -> &'static Dict {
                 alt: Vec::new(),
             });
         }
+        for &m in MYA {
+            if let Some(mut p) = guess_paradigm(m, None, Some(false)) {
+                p.prior = 100;
+                add(p);
+            }
+        }
         for line in include_str!("../data/nouns.tsv").lines() {
             let line = line.trim_end_matches('\r');
             if line.is_empty() || line.starts_with('#') {
@@ -629,6 +729,11 @@ fn dict() -> &'static Dict {
     dict_inner()
 }
 
+/// Is `w` a form of a dictionary noun? A lookup, unlike [`analyze_noun`], which guesses paradigms for unknown words.
+pub(crate) fn is_dictionary_form(w: &str) -> bool {
+    dict().by_form.contains_key(w)
+}
+
 /// A candidate analysis of a noun surface form.
 #[derive(Clone, Debug)]
 pub struct NounAnalysis {
@@ -663,9 +768,9 @@ pub fn analyze_noun(w: &str) -> Vec<NounAnalysis> {
     if n < 3 || !w.chars().all(crate::text::is_cyr) {
         return Vec::new();
     }
-    const STRIP: [&str; 26] = [
+    const STRIP: [&str; 29] = [
         "", "а", "я", "о", "е", "ы", "и", "у", "ю", "ь", "й", "ом", "ем", "ём", "ой", "ей", "ёй", "ью", "ов", "ев", "ам", "ям", "ами",
-        "ями", "ах", "ях",
+        "ями", "ах", "ях", "ию", "ою", "ею",
     ];
     const NOM: [&str; 7] = ["", "а", "я", "о", "е", "ь", "й"];
     let mut lemmas: Vec<String> = Vec::new();
@@ -715,6 +820,14 @@ pub fn analyze_noun(w: &str) -> Vec<NounAnalysis> {
         if d.by_lemma.contains_key(&l) {
             continue; // a dictionary lemma would have matched the surface form exactly
         }
+        // a lemma longer than a form that already ends in a case ending is a phantom ("заводами" -> *"заводамь")
+        let ends = ["ами", "ями", "ах", "ях", "ам", "ям", "ом", "ем", "ой", "ей", "ов", "ев"];
+        let base = if l.ends_with(['ь', 'й']) { drop_last(&l, 1) } else { l.as_str() };
+        if (l.chars().count() >= w.chars().count() && ends.iter().any(|e| w.ends_with(e)) && l != w && l.ends_with(['ь', 'й']))
+            || ["ами", "ями"].iter().any(|e| base.ends_with(e))
+        {
+            continue;
+        }
         let Some(p) = guess_paradigm(&l, None, None) else { continue };
         if l.ends_with('ь') && p.prior == 50 {
             // gender unknown: both declensions are plausible ("очередь", "сеть" vs "руль")
@@ -729,7 +842,14 @@ pub fn analyze_noun(w: &str) -> Vec<NounAnalysis> {
             }
             continue;
         }
+        let mut p = p;
         let r = p.readings(w);
+        // a zero-ending genitive plural is the only explanation ("работник" as gen. pl. of *"работника"):
+        // the nominative of a real noun is far more likely
+        if !r.is_empty() && r.iter().all(|&(pl, c)| pl && matches!(c, Case::Gen | Case::Acc)) && matches!(last(&l), Some('а' | 'я' | 'о'))
+        {
+            p.prior = p.prior.saturating_sub(20);
+        }
         if !r.is_empty() {
             out.push(NounAnalysis { paradigm: p, readings: r });
         }
@@ -927,6 +1047,17 @@ pub fn analyze_adj(w: &str) -> Vec<AdjReading> {
     let mut out = Vec::new();
     if w.chars().count() < 4 {
         return out;
+    }
+    // the literary feminine instrumental "-ою/-ею" ("большою", "синею")
+    for (alt, std) in [("ою", "ой"), ("ею", "ей")] {
+        if let Some(st) = w.strip_suffix(alt) {
+            let w2 = format!("{st}{std}");
+            for r in analyze_adj(&w2) {
+                if r.slot == Slot::F && r.case == Case::Ins {
+                    out.push(r);
+                }
+            }
+        }
     }
     for kind in AdjKind::ALL {
         let t = kind.table();
