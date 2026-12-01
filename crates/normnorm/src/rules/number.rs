@@ -88,6 +88,16 @@ pub(crate) fn year_abbr_case(gov: Option<&Prep>) -> Case {
     }
 }
 
+fn n_val_of(tok: &NumTok) -> Option<u64> {
+    tok.int.as_str().parse().ok()
+}
+
+/// A narrower test for plain numerals ("94 женщин", "33 участников"): a bare consonant ending is also a nominative
+/// singular ("3 передатчик"), so only the unambiguous endings count.
+fn clearly_genitive_plural(w: &str) -> bool {
+    looks_like_genitive_plural(w) && ["ов", "ев", "ёв", "щин", "чин", "ниц"].iter().any(|e| w.ends_with(e))
+}
+
 /// Does an unknown lower-case word look like a genitive plural ("пицц", "стульев", "ножей")?
 /// A zero ending after a consonant or "-ов/-ев/-ёв/-ей" is enough; adjectives and nouns in other forms do not match.
 fn looks_like_genitive_plural(w: &str) -> bool {
@@ -106,7 +116,7 @@ fn looks_like_genitive_plural(w: &str) -> bool {
 }
 
 /// Reads "-й", "-го", "-х", ... after a digit string.
-fn decode_ord_suffix(s: &str, gov: Option<&Prep>, noun_gender: Option<Gender>, plural: bool) -> Option<(Case, Gender, bool)> {
+pub(crate) fn decode_ord_suffix(s: &str, gov: Option<&Prep>, noun_gender: Option<Gender>, plural: bool) -> Option<(Case, Gender, bool)> {
     use Case::*;
     use Gender::*;
     let prep_gov = gov.is_some_and(|p| p.primary == Prep || p.alt == Some(Prep));
@@ -163,17 +173,20 @@ fn scan_unit_run(text: &str, p: usize) -> usize {
             break;
         }
     }
-    // "кв. м" / "куб. м" written with a space
-    if matches!(&text[p..end], "кв" | "куб") && text[end..].starts_with(". м") && !text[end + 4..].chars().next().is_some_and(is_letter)
-    {
-        end += 4;
+    // abbreviations written with a space: "кв. м", "л. с", "мм рт. ст", "п. п"
+    const SPACED: [&str; 7] = ["кв. м", "куб. м", "л. с", "мм рт. ст", "мм рт.ст", "п. п", "б. п"];
+    for s in SPACED {
+        if text[p..].starts_with(s) && !text[p + s.len()..].chars().next().is_some_and(is_letter) {
+            return p + s.len();
+        }
     }
     end
 }
 
 impl<'t> Engine<'t> {
     pub(crate) fn rule_digits(&mut self, i: usize) -> Option<usize> {
-        if let Some(e) = self.version_number_end(i) {
+        // "версия 1.10.12" is never a date
+        if let Some(e) = self.try_version(i, true) {
             return Some(e);
         }
         if let Some(e) = self.try_digit_groups(i) {
@@ -194,11 +207,135 @@ impl<'t> Engine<'t> {
         if let Some(e) = self.try_year_range(i) {
             return Some(e);
         }
-        // "123-45-67" without a phone context, "1-2-3": an identifier, left as written
-        if let Some(e) = self.hyphen_chain_end(i) {
+        if let Some(e) = self.try_version(i, false) {
+            return Some(e);
+        }
+        // "123-45-67" without a phone context, "1-2-3": read group by group
+        if let Some(e) = self.try_hyphen_chain(i) {
             return Some(e);
         }
         self.try_number(i)
+    }
+
+    /// "1.0.1" -> "один точка ноль точка один"; after "версии" / "релиз" two groups are enough ("2.14").
+    fn try_version(&mut self, i: usize, need_word: bool) -> Option<usize> {
+        let b = self.b;
+        if prev_char(self.text, i).is_some_and(|c| c.is_alphanumeric() || c == '.' || c == ',') {
+            return None;
+        }
+        let mut q = i;
+        let mut dots = 0;
+        loop {
+            while q < b.len() && b[q].is_ascii_digit() {
+                q += 1;
+            }
+            if b.get(q) == Some(&b'.') && b.get(q + 1).is_some_and(|c| c.is_ascii_digit()) {
+                dots += 1;
+                q += 1;
+            } else {
+                break;
+            }
+        }
+        let versioned = self.prev_word_matches(i, |w| {
+            matches!(w, "версия" | "версии" | "версию" | "версией" | "релиз" | "релиза" | "сборка" | "сборки" | "ver")
+        });
+        if dots == 0 || (need_word && !versioned) || (!versioned && dots < 2) {
+            return None;
+        }
+        if !versioned && self.addr_head_before(i) {
+            return None; // "п. 3.2.1" is a document reference
+        }
+        let omit = self.opts.omit_one_thousand;
+        self.tmp.clear();
+        for (k, part) in self.text[i..q].split('.').enumerate() {
+            if k > 0 {
+                self.tmp.push_str(" точка ");
+            }
+            if part.len() > 1 && part.starts_with('0') || part.len() > 9 {
+                numerals::spell_digits(&mut self.tmp, part);
+            } else {
+                numerals::cardinal_digits(&mut self.tmp, part, Case::Nom, Gender::M, omit);
+            }
+        }
+        self.emit(Rule::Cardinal, i, q, false);
+        Some(q)
+    }
+
+    /// Three or more numbers joined by hyphens that are neither a date nor a phone: "двенадцать, тридцать четыре, пятьдесят шесть".
+    fn try_hyphen_chain(&mut self, i: usize) -> Option<usize> {
+        let end = self.hyphen_chain_end(i)?;
+        let omit = self.opts.omit_one_thousand;
+        self.tmp.clear();
+        for (k, part) in self.text[i..end].split('-').enumerate() {
+            if k > 0 {
+                self.tmp.push_str(", ");
+            }
+            if part.len() > 1 && part.starts_with('0') || part.len() > 9 {
+                numerals::spell_digits(&mut self.tmp, part);
+            } else {
+                numerals::cardinal_digits(&mut self.tmp, part, Case::Nom, Gender::M, omit);
+            }
+        }
+        self.emit(Rule::Cardinal, i, end, true);
+        Some(end)
+    }
+
+    /// "3, 5 и 7 участникам": the end of the number list that starts after `p`.
+    fn list_tail(&self, mut p: usize) -> Option<usize> {
+        let b = self.b;
+        let text = self.text;
+        let mut found = None;
+        loop {
+            let mut q = if b.get(p) == Some(&b',') {
+                p + 1
+            } else {
+                let sep = sep_len_at(b, p);
+                if sep == 0 || !text[p + sep..].starts_with("и ") {
+                    break;
+                }
+                p + sep + "и ".len()
+            };
+            q += sep_len_at(b, q);
+            let start = q;
+            while b.get(q).is_some_and(u8::is_ascii_digit) {
+                q += 1;
+            }
+            if q == start {
+                break;
+            }
+            p = q;
+            found = Some(q);
+        }
+        found
+    }
+
+    /// "4-й армии", "между 1-й и 2-й линиями": the noun after an unknown-gender "-й" shows a feminine oblique form.
+    fn feminine_oblique_follows(&mut self, after: usize) -> bool {
+        let text = self.text;
+        let b = self.b;
+        let mut p = after;
+        if let Some((s, e)) = next_word_span(text, p) {
+            if &text[s..e] == "и" {
+                let mut q = e + sep_len_at(b, e);
+                while b.get(q).is_some_and(u8::is_ascii_digit) {
+                    q += 1;
+                }
+                if text[q..].starts_with("-й") {
+                    p = q + "-й".len();
+                }
+            }
+        }
+        for _ in 0..3 {
+            let Some((s, e)) = next_word_span(text, p) else { return false };
+            lowercase_into(&mut self.lower, &text[s..e]);
+            let w = self.lower.as_str();
+            if w.ends_with("ой") || w.ends_with("ей") || w.ends_with("ая") {
+                p = e; // an adjective, look at the noun
+                continue;
+            }
+            return w.ends_with("ии") || w.ends_with("ией") || w.ends_with('ы') || w.ends_with("ями");
+        }
+        false
     }
 
     /// The end of a chain of three or more numbers joined by hyphens, if one starts at `i`.
@@ -298,6 +435,12 @@ impl<'t> Engine<'t> {
         } else {
             return None;
         };
+        // "пом. 4Н", "кв. 5В" are letters of a label, not newtons and volts: a one-letter capital unit needs a space.
+        // "См.: с. 22" after a number is "смотри", not centimetres.
+        let word = &text[p..end];
+        if (p == after && word.chars().count() == 1 && word.starts_with(|c: char| c.is_uppercase() && is_cyr(c))) || word == "См" {
+            return None;
+        }
         let mut end = end;
         loop {
             let run = &text[p..end];
@@ -470,7 +613,27 @@ impl<'t> Engine<'t> {
             quant_of(tok.int.as_str())
         };
         let noun = self.right_noun(look_from, q);
-        let case = resolve_case(gov, noun.mask);
+        let mut case = resolve_case(gov, noun.mask);
+        if !has_frac && gov.is_none() {
+            // "3, 5 и 7 участникам": an oblique noun after the list decides the case of every number in it
+            if let Some(tail) = self.list_tail(tok.end) {
+                let last = self.right_noun(tail, Quant::Many);
+                if !last.mask.is_empty() && !last.mask.has_case(Case::Nom) && !last.mask.has_case(Case::Acc) {
+                    case = resolve_case(None, last.mask);
+                }
+            }
+            // "1 части": a form that cannot be nominative or accusative
+            if q == Quant::One && noun.mask.has(false, Case::Gen) && !noun.mask.has(false, Case::Nom) && !noun.mask.has(false, Case::Acc) {
+                case = Case::Gen;
+            }
+            // "локоны 94 женщин": 2-4 in a direct case would need a genitive singular, a genitive plural means the genitive
+            if q == Quant::Few
+                && noun.entry.is_none()
+                && next_word_span(text, tok.end).is_some_and(|(s, e)| clearly_genitive_plural(&text[s..e]))
+            {
+                case = Case::Gen;
+            }
+        }
         self.tmp.clear();
         self.write_number(&tok, case, noun.gender);
         self.emit(if has_frac { Rule::Decimal } else { Rule::Cardinal }, i, tok.end, false);
@@ -531,6 +694,19 @@ impl<'t> Engine<'t> {
         let has_frac = tok.frac.is_some();
         let int = tok.int.as_str();
         let int_val = int.parse::<u64>().ok();
+
+        // "с." after a number is "страницы" in a bibliography ("— 384 с.") and "секунды" in "за 90 с", "пауза 5 с."
+        if noun.lemma == "страница" && u.abbr && text[..u.end].ends_with('с') {
+            let before = text[..i].trim_end();
+            let bibliographic =
+                before.ends_with(['—', '–']) || before.strip_suffix('.').is_some_and(|b| b.ends_with(|c: char| c.is_ascii_digit()));
+            let timed =
+                gov.is_some_and(|g| matches!(g.word, "за" | "через" | "на" | "по" | "до" | "около" | "течение" | "после" | "спустя"));
+            if timed || has_frac || (!bibliographic && int_val.is_some_and(|v| v < 100)) {
+                let second = UnitTok { entry: lex.sec, end: u.end, has_dot: u.has_dot, abbr: true, mask: FormMask::default(), is_g: false };
+                return self.number_with_unit(i, tok, &second, gov);
+            }
+        }
 
         // Years: "2026 г.", "в 2026 году"
         if !has_frac && noun.lemma == "год" && matches!(int_val, Some(1000..=2999)) && (u.is_g || (!u.abbr && u.mask.has_singular())) {
@@ -684,30 +860,6 @@ impl<'t> Engine<'t> {
             d += 1;
         }
         d - q == 4
-    }
-
-    /// "версия 1.10.12" is a version, not a date: leave it as is. Returns the end of the dotted number.
-    pub(crate) fn version_number_end(&mut self, i: usize) -> Option<usize> {
-        if !self.prev_word_matches(i, |w| {
-            matches!(w, "версия" | "версии" | "версию" | "версией" | "релиз" | "релиза" | "сборка" | "сборки" | "ver")
-        }) {
-            return None;
-        }
-        let b = self.b;
-        let mut q = i;
-        let mut dots = 0;
-        loop {
-            while q < b.len() && b[q].is_ascii_digit() {
-                q += 1;
-            }
-            if b.get(q) == Some(&b'.') && b.get(q + 1).is_some_and(|c| c.is_ascii_digit()) {
-                dots += 1;
-                q += 1;
-            } else {
-                break;
-            }
-        }
-        if dots >= 2 { Some(q) } else { None }
     }
 
     /// Case of the year noun written as "г." after a month or a quarter ("11 нояб. 2026 г." -> genitive).
@@ -949,7 +1101,14 @@ impl<'t> Engine<'t> {
         if self.b.get(tok.end) != Some(&b'-') {
             return None;
         }
-        let ws = tok.end + 1;
+        let mut ws = tok.end + 1;
+        // "17-ти-летняя", "3-х-дневный": the case ending inside the compound is dropped
+        for ending in ["ти-", "х-", "ух-", "ех-", "ёх-", "ми-", "хъ-"] {
+            if text[ws..].starts_with(ending) {
+                ws += ending.len();
+                break;
+            }
+        }
         let we = read_cyr_word(text, ws);
         let w = &text[ws..we];
         if w.chars().count() < 4 || w.contains(['-', '\u{2011}']) || !w.chars().all(|c| matches!(c, 'а'..='я' | 'ё')) {
@@ -977,8 +1136,9 @@ impl<'t> Engine<'t> {
         }
         // "м/с", "Мбит/с.": a lone "с" after the slash is the second, never "с." (страница)
         let p = *end + 1;
-        let u2 = if char_at(self.text, p) == Some('с') && !char_at(self.text, p + 2).is_some_and(is_letter) {
-            let e = p + 'с'.len_utf8();
+        let second = char_at(self.text, p).filter(|&c| c == 'с' || c == 's');
+        let u2 = if second.is_some_and(|c| !char_at(self.text, p + c.len_utf8()).is_some_and(is_letter)) {
+            let e = p + second.map_or(0, char::len_utf8);
             UnitTok {
                 entry: self.lex.sec,
                 end: e,
@@ -1006,6 +1166,11 @@ impl<'t> Engine<'t> {
         self.tmp.push(' ');
         self.tmp.push_str(n2.sg[Case::Acc.idx()]);
         *end = if u2.abbr { self.dot_end(u2.end, u2.has_dot) } else { u2.end };
+        // "м/с²" — "метров в секунду в квадрате"
+        if let Some(c) = char_at(self.text, *end).filter(|&c| c == '²') {
+            self.tmp.push_str(" в квадрате");
+            *end += c.len_utf8();
+        }
     }
 
     /// A currency sign in front of the amount: "$5", "€100,50".
@@ -1095,7 +1260,33 @@ impl<'t> Engine<'t> {
             return None;
         }
         let suffix = &text[ss..se];
+        // "17-ти-летняя": the ending belongs to a compound adjective
+        if self.b.get(se) == Some(&b'-') && char_at(text, se + 1).is_some_and(|c| matches!(c, 'а'..='я' | 'ё')) {
+            return None;
+        }
         let noun = self.right_noun(se, Quant::One);
+        // written case endings of cardinals: "7-ми", "С 7-мя", "2-ух", "5-тью", "2-ум", "20-ть"
+        // "-ми" counts only for "семи" / "восьми" ("1990-ми", "90-ми годами" are ordinals), and not before an instrumental
+        // plural ("7-ми поездами" -> "седьмыми поездами")
+        let counted_mi = suffix == "ми" && n_val_of(tok).is_some_and(|n| matches!(n % 10, 7 | 8)) && !noun.mask.has(true, Case::Ins);
+        let ending = match suffix {
+            "ми" if !counted_mi => None,
+            "ми" | "ух" | "ех" | "ёх" => Some(match resolve_case(gov, noun.mask) {
+                Case::Nom | Case::Acc => Case::Gen,
+                c => c,
+            }),
+            "мя" => Some(if resolve_case(gov, noun.mask) == Case::Gen { Case::Gen } else { Case::Ins }),
+            "тью" => Some(Case::Ins),
+            "ум" | "ём" => Some(Case::Dat),
+            "ть" => Some(Case::Nom),
+            _ => None,
+        };
+        if let Some(case) = ending {
+            self.tmp.clear();
+            numerals::cardinal_digits(&mut self.tmp, tok.int.as_str(), case, noun.gender, self.opts.omit_one_thousand);
+            self.emit(Rule::Cardinal, i, se, false);
+            return Some(se);
+        }
         let omit = self.opts.omit_one_thousand;
         let n_val = tok.int.as_str().parse::<u64>().ok();
 
@@ -1107,7 +1298,8 @@ impl<'t> Engine<'t> {
         let plural_noun = noun.mask.has_plural() && !noun.mask.has_singular();
         let decade = n_val.is_some_and(|n| n >= 10 && n % 10 == 0);
         let countable = n_val.is_some_and(|n| (1..=100).contains(&n));
-        if suffix == "е" && is_sutki {
+        let genitive_sutki = is_sutki && next_word_span(text, se).is_some_and(|(s, e)| &text[s..e] == "суток");
+        if suffix == "е" && genitive_sutki {
             if let Some(w) = n_val.and_then(numerals::collective) {
                 self.tmp.clear();
                 self.tmp.push_str(w);
@@ -1118,7 +1310,9 @@ impl<'t> Engine<'t> {
         // "2-х пицц": an unknown noun that looks like a genitive plural is counted too
         let gen_plural_guess =
             suffix == "х" && noun.entry.is_none() && next_word_span(text, se).is_some_and(|(s, e)| looks_like_genitive_plural(&text[s..e]));
-        if (suffix == "ти" && countable) || (suffix == "х" && countable && (plural_noun || gen_plural_guess) && !decade) {
+        // "в 5-х классах" names the grade ("в пятых классах")
+        let grade = noun.entry.is_some_and(|e| matches!(lex.nouns[e as usize].lemma, "класс" | "курс"));
+        if (suffix == "ти" && countable) || (suffix == "х" && countable && (plural_noun || gen_plural_guess) && !decade && !grade) {
             let case = match resolve_case(gov, noun.mask) {
                 Case::Nom | Case::Acc => Case::Gen,
                 c => c,
@@ -1130,7 +1324,13 @@ impl<'t> Engine<'t> {
         }
 
         let noun_gender = noun.entry.map(|_| noun.gender);
-        let (mut case, mut gender, plural) = decode_ord_suffix(suffix, gov, noun_gender, plural_noun)?;
+        // "в лихие 90-е.": a decade that stands alone is plural
+        let lone_decade = suffix == "е" && decade && next_word_span(text, se).is_none();
+        let (mut case, mut gender, plural) = decode_ord_suffix(suffix, gov, noun_gender, plural_noun || lone_decade)?;
+        if suffix == "й" && !plural && noun.entry.is_none() && self.feminine_oblique_follows(se) {
+            gender = Gender::F;
+            case = Case::Gen;
+        }
         // "в 3-й главе": the short "-й" also stands for the feminine oblique "-ой": the known noun decides
         if suffix == "й" && !plural && noun.entry.is_some() && noun.mask.has_singular() {
             gender = noun.gender;

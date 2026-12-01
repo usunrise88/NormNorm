@@ -271,6 +271,17 @@ fn deep_chains_do_not_overflow_the_stack() {
     let _ = n.normalize(&text);
 }
 
+/// A rule that rescans everything before its match makes long documents quadratic: seconds instead of milliseconds.
+#[test]
+fn long_documents_stay_linear() {
+    let n = Normalizer::new();
+    let text = "Он писал (там же, стр. 5) и на стр. 7, д. 3, стр. 1. ".repeat(10_000);
+    let start = std::time::Instant::now();
+    let _ = n.normalize(&text);
+    let elapsed = start.elapsed();
+    assert!(elapsed.as_secs() < 5, "{} bytes took {elapsed:?}", text.len());
+}
+
 struct Lcg(u64);
 
 impl Lcg {

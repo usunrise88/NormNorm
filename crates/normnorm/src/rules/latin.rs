@@ -14,8 +14,14 @@ fn is_url_char(c: u8) -> bool {
 
 /// Rough practical transliteration of a lowercase ASCII word into Cyrillic.
 pub(crate) fn translit(out: &mut String, w: &str) {
-    const DI: [(&str, &str); 17] = [
+    const DI: [(&str, &str); 23] = [
+        ("tion", "шн"),
+        ("igh", "ай"),
         ("ai", "ай"),
+        ("th", "т"),
+        ("wh", "в"),
+        ("ea", "и"),
+        ("ow", "оу"),
         ("shch", "щ"),
         ("sch", "щ"),
         ("zh", "ж"),
@@ -34,7 +40,9 @@ pub(crate) fn translit(out: &mut String, w: &str) {
         ("ee", "и"),
     ];
     let b = w.as_bytes();
-    let n = b.len();
+    // a final "e" after a consonant is silent in English ("code", "mobile")
+    let silent_e = b.len() > 3 && b[b.len() - 1] == b'e' && !matches!(b[b.len() - 2], b'a' | b'e' | b'i' | b'o' | b'u' | b'y');
+    let n = if silent_e { b.len() - 1 } else { b.len() };
     let mut i = 0;
     'outer: while i < n {
         for (k, v) in DI {
@@ -196,6 +204,11 @@ impl<'t> Engine<'t> {
     pub(crate) fn rule_latin(&mut self, i: usize) -> Option<usize> {
         if prev_char(self.text, i).is_some_and(|c| c.is_alphanumeric()) {
             return None;
+        }
+        // a Windows path "C:\data\report_2025.txt" is left exactly as written
+        if self.b.get(i + 1) == Some(&b':') && self.b.get(i + 2) == Some(&b'\\') {
+            let end = self.text[i..].find(char::is_whitespace).map_or(self.text.len(), |n| i + n);
+            return Some(end);
         }
         if let Some(e) = self.try_iban(i) {
             return Some(e);

@@ -66,5 +66,6 @@ pub(crate) fn rule_id(r: Rule) -> &'static str {
         Rule::Symbol => "symbol",
         Rule::Latin => "latin",
         Rule::Url => "url",
+        Rule::Dictionary => "dictionary",
     }
 }

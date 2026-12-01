@@ -2,6 +2,9 @@
 //! preposition, following noun), case resolution and output assembly.
 
 use std::borrow::Cow;
+use std::sync::Arc;
+
+use crate::dictionary::Dictionary;
 use std::ops::Range;
 
 use crate::grammar::{Case, FormMask, Gender};
@@ -76,6 +79,8 @@ pub enum Rule {
     Symbol,
     Latin,
     Url,
+    /// A replacement from the user's dictionary.
+    Dictionary,
 }
 
 #[derive(Clone, Debug)]
@@ -144,6 +149,8 @@ impl<'t> Out<'t> {
 
 pub(crate) struct Engine<'t> {
     pub lex: &'static Lexicon,
+    /// The user's replacements, applied before every rule.
+    pub dictionary: Option<Arc<Dictionary>>,
     pub opts: Options,
     pub text: &'t str,
     pub b: &'t [u8],
@@ -273,6 +280,7 @@ impl<'t> Engine<'t> {
     pub fn new(lex: &'static Lexicon, opts: Options, text: &'t str, record: bool) -> Self {
         Engine {
             lex,
+            dictionary: None,
             opts,
             text,
             b: text.as_bytes(),
@@ -368,8 +376,21 @@ impl<'t> Engine<'t> {
         let b = self.b;
         let n = b.len();
         let mut i = 0;
+        let dictionary = self.dictionary.clone();
         while i < n {
             let c = b[i];
+            if let Some(dict) = &dictionary {
+                // only at the start of a word; continuation bytes of a UTF-8 character are never a start
+                if (c & 0xC0) != 0x80 && !text[..i].chars().next_back().is_some_and(char::is_alphanumeric) {
+                    if let Some((len, to)) = dict.lookup(text, i) {
+                        self.tmp.clear();
+                        self.tmp.push_str(&to);
+                        self.emit(Rule::Dictionary, i, i + len, false);
+                        i += len;
+                        continue;
+                    }
+                }
+            }
             if c.is_ascii_digit() {
                 match self.rule_digits(i) {
                     Some(e) => i = e,
@@ -455,6 +476,11 @@ impl<'t> Engine<'t> {
                 self.tmp.clear();
                 self.tmp.push_str("номер");
                 self.emit(Rule::Symbol, i, i + len, false);
+            } else if ch == '§' {
+                if let Some(e) = self.rule_section_sign(i, len) {
+                    i = e;
+                    continue;
+                }
             } else if ch == '−' && self.is_minus_sign(i, len) {
                 self.tmp.clear();
                 self.tmp.push_str("минус");
@@ -472,6 +498,34 @@ impl<'t> Engine<'t> {
             }
             i += len;
         }
+    }
+
+    /// "§ 3" -> "параграф три": the sign agrees with the governing preposition, the number stays a label.
+    fn rule_section_sign(&mut self, i: usize, len: usize) -> Option<usize> {
+        const FORMS: [&str; 6] = ["параграф", "параграфа", "параграфу", "параграф", "параграфом", "параграфе"];
+        let b = self.b;
+        let mut s = i + len;
+        s += crate::text::sep_len_at(b, s);
+        let mut e = s;
+        while b.get(e).is_some_and(u8::is_ascii_digit) {
+            e += 1;
+        }
+        if e == s || e - s > 6 {
+            return None;
+        }
+        let case = resolve_case(self.governor(i), FormMask::default());
+        self.tmp.clear();
+        self.tmp.push_str(FORMS[case.idx()]);
+        self.tmp.push(' ');
+        crate::numerals::cardinal_digits(
+            &mut self.tmp,
+            &self.text[s..e],
+            crate::grammar::Case::Nom,
+            crate::grammar::Gender::M,
+            self.opts.omit_one_thousand,
+        );
+        self.emit(Rule::Symbol, i, e, false);
+        Some(e)
     }
 
     // ------------------------------------------------------------- context --

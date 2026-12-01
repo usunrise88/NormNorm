@@ -29,6 +29,7 @@ OPTIONS:
         --no-acronyms       do not expand acronyms (ТЭЦ, СГК, ...)
         --no-phone-pauses   no commas between groups of digits in phone numbers
         --translit-latin    roughly transliterate unknown Latin words (known words/acronyms/URLs are always read)
+        --dict FILE         replace words by your own readings first: lines \"source=replacement\", \"#\" comments
         --street-numerals-nom  read \"пл. 40 лет Октября\" as \"сорок лет\" (default: genitive, \"сорока лет\")
 
 STAGES (run after the core, grammar first):
@@ -53,6 +54,7 @@ struct Args {
     opts: Options,
     lexicon: Option<String>,
     source_text: bool,
+    dict: Option<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -66,6 +68,7 @@ fn parse_args() -> Result<Args, String> {
         opts: Options::default(),
         lexicon: None,
         source_text: false,
+        dict: None,
     };
     let mut it = std::env::args().skip(1).peekable();
     let mut only_text = false;
@@ -87,6 +90,7 @@ fn parse_args() -> Result<Args, String> {
             "-f" | "--file" => a.file = Some(it.next().ok_or("--file needs a path")?),
             "-o" | "--output" => a.output = Some(it.next().ok_or("--output needs a path")?),
             "--lines" => a.lines = true,
+            "--dict" => a.dict = Some(it.next().ok_or("--dict needs a path")?),
             "--explain" => a.explain = true,
             "--bench" => {
                 let n = match it.peek().and_then(|s| s.parse::<u32>().ok()) {
@@ -212,6 +216,10 @@ fn run() -> Result<(), String> {
     let mut n = Normalizer::with_options(a.opts);
     if let Some(path) = &a.lexicon {
         n = n.with_lexicon(OrthoLexicon::from_file(path)?);
+    }
+    if let Some(path) = &a.dict {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+        n = n.with_dictionary(normnorm::Dictionary::parse(&text)?);
     }
 
     if let Some(iters) = a.bench {

@@ -51,7 +51,9 @@ fn phone_pauses() {
     // a bare local number is a phone number only where the text says so
     assert_eq!(Normalizer::new().normalize("по номеру 23-04-21"), "по номеру двадцать три, ноль четыре, двадцать один");
     assert_eq!(with(|o| o.phone_pauses = false).normalize("по номеру 23-04-21"), "по номеру двадцать три ноль четыре двадцать один");
-    assert_eq!(Normalizer::new().normalize("123-45-67"), "123-45-67");
+    // without that context the chain is still spoken (digits must never reach the TTS unread), group by group and flagged
+    assert_eq!(Normalizer::new().normalize("123-45-67"), "сто двадцать три, сорок пять, шестьдесят семь");
+    assert!(Normalizer::new().normalize_report("123-45-67").edits.iter().all(|e| e.uncertain));
 }
 
 #[test]

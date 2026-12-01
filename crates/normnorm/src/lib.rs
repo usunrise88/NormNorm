@@ -27,6 +27,7 @@
 //! ```
 
 mod check;
+mod dictionary;
 mod engine;
 pub mod grammar;
 mod lexicon;
@@ -41,6 +42,7 @@ mod text;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+pub use dictionary::Dictionary;
 use engine::Engine;
 pub use engine::{Edit, Options, Report, Rule, Warning};
 use lexicon::{Lexicon, default_lexicon};
@@ -51,6 +53,7 @@ pub use pipeline::{GrammarMode, Issue, NormResult, OrthoLexicon, OrthoepyMode, S
 pub struct Normalizer {
     opts: Options,
     lexicon: Option<Arc<OrthoLexicon>>,
+    dictionary: Option<Arc<Dictionary>>,
 }
 
 impl Default for Normalizer {
@@ -70,12 +73,24 @@ impl Normalizer {
         if opts.orthoepy != OrthoepyMode::Off {
             let _ = OrthoLexicon::builtin();
         }
-        Normalizer { opts, lexicon: None }
+        Normalizer { opts, lexicon: None, dictionary: None }
     }
 
     /// Sets a user orthoepy lexicon; it is checked first and wins over every rule.
     pub fn with_lexicon(mut self, lexicon: OrthoLexicon) -> Self {
         self.lexicon = Some(Arc::new(lexicon));
+        self
+    }
+
+    /// Adds the user's replacements: product names, brands, anything the rules cannot know how to read.
+    ///
+    /// ```
+    /// let dict = normnorm::Dictionary::new([("1С:ЗУП", "один эс зуп")]);
+    /// let n = normnorm::Normalizer::new().with_dictionary(dict);
+    /// assert_eq!(n.normalize("Опыт в 1С:ЗУП"), "Опыт в один эс зуп");
+    /// ```
+    pub fn with_dictionary(mut self, dictionary: Dictionary) -> Self {
+        self.dictionary = (!dictionary.is_empty()).then(|| Arc::new(dictionary));
         self
     }
 
@@ -88,6 +103,7 @@ impl Normalizer {
     pub fn normalize<'a>(&self, text: &'a str) -> Cow<'a, str> {
         if self.opts.grammar == GrammarMode::Off && self.opts.orthoepy == OrthoepyMode::Off {
             let mut e = Engine::new(default_lexicon(), self.opts, text, false);
+            e.dictionary = self.dictionary.clone();
             e.run();
             return e.finish().0;
         }
@@ -122,7 +138,7 @@ impl Normalizer {
     fn post(&self, core: &str, core_edits: &[Edit]) -> NormResult {
         let frozen: Vec<std::ops::Range<usize>> = core_edits
             .iter()
-            .filter(|e| matches!(e.rule, Rule::Acronym | Rule::Latin | Rule::Url | Rule::Phone | Rule::Symbol))
+            .filter(|e| matches!(e.rule, Rule::Acronym | Rule::Latin | Rule::Url | Rule::Phone | Rule::Symbol | Rule::Dictionary))
             .map(|e| e.out.clone())
             .collect();
         let (source, mut edits, issues) = check::run(core, self.opts.grammar, self.opts.grammar_fix_threshold, &frozen);
@@ -135,6 +151,7 @@ impl Normalizer {
     /// [`process`](Self::process) reports all stages.
     pub fn normalize_report(&self, text: &str) -> Report {
         let mut e = Engine::new(default_lexicon(), self.opts, text, true);
+        e.dictionary = self.dictionary.clone();
         e.run();
         let (out, edits, warnings) = e.finish();
         Report { output: out.into_owned(), edits, warnings }

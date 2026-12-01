@@ -4,7 +4,25 @@
 use crate::engine::{Engine, Rule, number_start_before, resolve_case};
 use crate::grammar::{Case, FormMask};
 use crate::lexicon::{A_CAP, A_DOC, A_DOT, A_LETTER, A_NUM, A_PREVCAP, AB_ADDR, AB_AFTER_I, AB_DOT, AB_EAT, Lexicon};
+use crate::rules::misc::scan_roman;
 use crate::text::*;
+
+/// "см. стр. 5", "на стр. 12", "там же, стр. 3", "выше (стр. 5)": here "стр." is a page, not a building ("д. 3, стр. 1").
+fn page_cue_before(head: &str) -> bool {
+    let head = head.trim_end();
+    if let Some(outer) = head.strip_suffix('(') {
+        // "д. 3 (стр. 2)" is still a building
+        return !outer.trim_end().ends_with(|c: char| c.is_ascii_digit());
+    }
+    // only the last words are looked at: lower-casing the whole head would make long texts quadratic
+    let head = head.trim_end_matches([',', '.']);
+    let mut words = head.rsplit(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).map(str::to_lowercase);
+    match words.next().as_deref() {
+        Some("см" | "смотри" | "смотрите" | "на") => true,
+        Some("же") => words.next().as_deref() == Some("там"),
+        _ => false,
+    }
+}
 
 impl<'t> Engine<'t> {
     /// Tries all word rules for the word `text[ws..we]`; returns the new position if one fired.
@@ -258,14 +276,21 @@ impl<'t> Engine<'t> {
         lowercase_into(&mut self.lower, word);
         let entries = lex.addr.get(self.lower.as_str())?;
         let first = word.chars().next()?;
-        // "Д." / "А." — an initial, not an abbreviation
-        if word.chars().count() == 1 && is_upper_letter(first) {
-            return None;
-        }
         let has_dot = self.b.get(we) == Some(&b'.');
         let after_dot = if has_dot { we + 1 } else { we };
+        let entries = if has_dot && self.lower == "стр" && page_cue_before(&text[..ws]) { lex.addr.get("с")? } else { entries };
+        // "Т. II", "кн. IV": a Roman numeral of two letters or more counts as a number after a reference abbreviation
+        let roman_after = has_dot && {
+            let p = after_dot + sep_len_at(self.b, after_dot);
+            // "С. М. Соловьёв": a letter followed by a dot is an initial, not a numeral
+            scan_roman(text, p).is_some_and(|(_, e)| text[p..e].chars().count() >= 2 && self.b.get(e) != Some(&b'.'))
+        };
+        // "Д." / "А." — an initial, not an abbreviation
+        if word.chars().count() == 1 && is_upper_letter(first) && !roman_after {
+            return None;
+        }
         let nc = next_nonspace_char(text, after_dot);
-        let next_num = nc.is_some_and(|c| c.is_ascii_digit() || c == '№');
+        let next_num = roman_after || nc.is_some_and(|c| c.is_ascii_digit() || c == '№');
         let next_cap = nc.is_some_and(is_upper_letter);
         let prev_cap = prev_word_span(text, ws, false).is_some_and(|(s, _)| text[s..].chars().next().is_some_and(is_upper_letter));
         let entry = entries.iter().find(|e| {

@@ -2,9 +2,9 @@
 
 use crate::engine::{Engine, Rule, ordinal_case, resolve_case};
 use crate::grammar::{Case, FormMask, Gender};
-use crate::lexicon::Cat;
-use crate::numerals;
-use crate::rules::number::{sg_mask, year_abbr_case};
+use crate::lexicon::{A_DOC, Cat, Prep};
+use crate::numerals::{self, Quant};
+use crate::rules::number::{decode_ord_suffix, sg_mask, year_abbr_case};
 use crate::text::*;
 
 fn digit_run(b: &[u8], p: usize) -> usize {
@@ -61,7 +61,7 @@ fn to_roman(mut v: u32, out: &mut [char; 16]) -> usize {
 
 /// Parses a canonical Roman numeral (Latin letters or Cyrillic look-alikes) at `i`:
 /// returns its value and end. The token must not touch letters or digits.
-fn scan_roman(text: &str, i: usize) -> Option<(u32, usize)> {
+pub(crate) fn scan_roman(text: &str, i: usize) -> Option<(u32, usize)> {
     if prev_char(text, i).is_some_and(|c| c.is_alphanumeric()) {
         return None;
     }
@@ -275,6 +275,10 @@ impl<'t> Engine<'t> {
         let lex = self.lex;
         let omit = self.opts.omit_one_thousand;
         let (v1, e1) = scan_roman(text, i)?;
+        // a lone Cyrillic "С" or "М" is the preposition or a letter, not a numeral
+        if matches!(&text[i..e1], "С" | "М") {
+            return None;
+        }
         let mut vals = [v1, 0];
         let mut nv = 1;
         let mut end = e1;
@@ -319,8 +323,48 @@ impl<'t> Engine<'t> {
             return Some(stop);
         }
 
+        // "X-го съезда", "XX-й"
+        if nv == 1 {
+            if let Some(stop) = self.roman_with_suffix(i, v1, e1, gov) {
+                return Some(stop);
+            }
+        }
+        // "XX съезд", "IV–VI главах", "I или II квартале", "XII книге"
+        if let Some(stop) = self.roman_before_noun(i, &vals[..nv], dash, end, gov) {
+            return Some(stop);
+        }
         if nv != 1 {
             return None;
+        }
+        // "Прошло XX лет" counts
+        if next_word_span(text, e1).is_some_and(|(s, e)| matches!(&text[s..e], "лет" | "раз" | "человек")) {
+            self.tmp.clear();
+            numerals::cardinal(&mut self.tmp, v1 as u64, resolve_case(gov, FormMask::default()), Gender::M, omit);
+            self.emit(Rule::Cardinal, i, e1, false);
+            return Some(e1);
+        }
+        let (s, e) = prev_word_span(text, i, false).or_else(|| prev_word_span(text, i, true))?;
+        lowercase_into(&mut self.lower, &text[s..e]);
+        // "Петра I", "Людовик XIV", "Екатерине II": an ordinal agreeing with the monarch's name
+        if let Some((gender, case)) = monarch_case(&self.lower) {
+            if text[s..].chars().next().is_some_and(is_cyr_upper) && v1 <= 30 {
+                self.tmp.clear();
+                numerals::ordinal(&mut self.tmp, v1 as u64, case, gender, false, omit);
+                self.emit(Rule::Ordinal, i, e1, false);
+                return Some(e1);
+            }
+        }
+        // "Т. II", "Гл. VIII", "кн. IV": a reference abbreviation names the noun
+        let doc = lex.addr.get(self.lower.as_str()).and_then(|entries| entries.iter().find(|e| e.flags & A_DOC != 0));
+        if let Some(entry) = doc {
+            if let Some(fi) = lex.forms.get(entry.forms[0]) {
+                let gender = lex.nouns[fi.entry as usize].gender;
+                let case = self.governor(s).map_or(Case::Nom, |g| g.addr);
+                self.tmp.clear();
+                numerals::ordinal(&mut self.tmp, v1 as u64, case, gender, false, omit);
+                self.emit(Rule::Ordinal, i, e1, false);
+                return Some(e1);
+            }
         }
         let (s, e) = prev_word_span(text, i, false)?;
         lowercase_into(&mut self.lower, &text[s..e]);
@@ -350,6 +394,69 @@ impl<'t> Engine<'t> {
         None
     }
 
+    /// "X-го", "XX-й": the written ending decides the form.
+    fn roman_with_suffix(&mut self, i: usize, value: u32, end: usize, gov: Option<&'static Prep>) -> Option<usize> {
+        let text = self.text;
+        if self.b.get(end) != Some(&b'-') {
+            return None;
+        }
+        let ss = end + 1;
+        let se = ss + text[ss..].find(|c: char| !matches!(c, 'а'..='я' | 'ё')).unwrap_or(text.len() - ss);
+        let suffix = &text[ss..se];
+        if suffix.is_empty() || suffix.chars().count() > 3 {
+            return None;
+        }
+        let noun = self.right_noun(se, Quant::One);
+        let (case, gender, plural) = decode_ord_suffix(suffix, gov, noun.entry.map(|_| noun.gender), false)?;
+        self.tmp.clear();
+        numerals::ordinal(&mut self.tmp, value as u64, case, gender, plural, self.opts.omit_one_thousand);
+        self.emit(Rule::Ordinal, i, se, false);
+        Some(se)
+    }
+
+    /// A Roman numeral in front of an event or a book part ("XX съезд", "IV конференции") is an ordinal agreeing with it.
+    fn roman_before_noun(&mut self, i: usize, vals: &[u32], dash: &str, end: usize, gov: Option<&'static Prep>) -> Option<usize> {
+        let text = self.text;
+        let b = self.b;
+        // "Часть XX съезд ...": a part word right before the numeral owns it ("часть двадцатая")
+        if let Some((s, e)) = prev_word_span(text, i, false) {
+            lowercase_into(&mut self.lower, &text[s..e]);
+            if self
+                .lex
+                .forms
+                .get(self.lower.as_str())
+                .is_some_and(|fi| matches!(self.lex.nouns[fi.entry as usize].lemma, "часть" | "глава" | "том" | "раздел"))
+            {
+                return None;
+            }
+        }
+        // "I или II квартале": the noun stands after the second numeral
+        let mut look = end;
+        if let Some((s, e)) = next_word_span(text, end) {
+            if matches!(&text[s..e], "и" | "или") {
+                let q = e + sep_len_at(b, e);
+                if let Some((_, e2)) = scan_roman(text, q) {
+                    look = e2;
+                }
+            }
+        }
+        let noun = self.right_noun(look, Quant::One);
+        let entry = &self.lex.nouns[noun.entry? as usize];
+        if !ROMAN_BEFORE.contains(&entry.lemma) {
+            return None;
+        }
+        let case = ordinal_case(gov, if noun.mask.has_singular() { sg_mask(noun.mask) } else { noun.mask });
+        let omit = self.opts.omit_one_thousand;
+        self.tmp.clear();
+        numerals::ordinal(&mut self.tmp, vals[0] as u64, case, entry.gender, false, omit);
+        if vals.len() == 2 {
+            self.tmp.push_str(dash);
+            numerals::ordinal(&mut self.tmp, vals[1] as u64, case, entry.gender, false, omit);
+        }
+        self.emit(Rule::Ordinal, i, end, false);
+        Some(end)
+    }
+
     fn century_marker(&mut self, end: usize) -> Option<Marker> {
         let text = self.text;
         let b = self.b;
@@ -369,4 +476,74 @@ impl<'t> Engine<'t> {
         }
         None
     }
+}
+
+/// Nouns that take a Roman ordinal in front of them.
+const ROMAN_BEFORE: [&str; 17] = [
+    "съезд",
+    "конференция",
+    "конгресс",
+    "олимпиада",
+    "пятилетка",
+    "армия",
+    "дивизия",
+    "книга",
+    "глава",
+    "том",
+    "часть",
+    "раздел",
+    "этап",
+    "квартал",
+    "век",
+    "степень",
+    "созыв",
+];
+
+/// (stem, gender) of monarch names that are followed by a Roman ordinal.
+const MONARCHS: [(&str, Gender); 23] = [
+    ("пётр", Gender::M),
+    ("петр", Gender::M),
+    ("людовик", Gender::M),
+    ("карл", Gender::M),
+    ("никола", Gender::M),
+    ("александр", Gender::M),
+    ("павел", Gender::M),
+    ("павл", Gender::M),
+    ("иоанн", Gender::M),
+    ("иван", Gender::M),
+    ("генрих", Gender::M),
+    ("фридрих", Gender::M),
+    ("вильгельм", Gender::M),
+    ("георг", Gender::M),
+    ("эдуард", Gender::M),
+    ("ричард", Gender::M),
+    ("филипп", Gender::M),
+    ("франц", Gender::M),
+    ("наполеон", Gender::M),
+    ("васили", Gender::M),
+    ("фёдор", Gender::M),
+    ("екатерин", Gender::F),
+    ("елизавет", Gender::F),
+];
+
+/// The case of a monarch name by its ending (`name` is lower case).
+fn monarch_case(name: &str) -> Option<(Gender, Case)> {
+    for (stem, gender) in MONARCHS {
+        let Some(ending) = name.strip_prefix(stem) else { continue };
+        let case = match (gender, ending) {
+            (Gender::M, "" | "й" | "ий") => Case::Nom,
+            (Gender::M, "а" | "я" | "ия") => Case::Gen,
+            (Gender::M, "у" | "ю" | "ию") => Case::Dat,
+            (Gender::M, "ом" | "ем" | "ём" | "ием") => Case::Ins,
+            (Gender::M, "е" | "ии") => Case::Prep,
+            (Gender::F, "а") => Case::Nom,
+            (Gender::F, "ы") => Case::Gen,
+            (Gender::F, "е") => Case::Dat,
+            (Gender::F, "у") => Case::Acc,
+            (Gender::F, "ой") => Case::Ins,
+            _ => continue,
+        };
+        return Some((gender, case));
+    }
+    None
 }
