@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "normnorm"
+description = "Russian text normalizer for TTS: numbers, dates, money, addresses, abbreviations, grammar fixes, orthoepy"
+requires-python = ">=3.12"
+license = { text = "MIT OR Apache-2.0" }
+dynamic = ["version"]
+
+[tool.maturin]
+module-name = "normnorm"
+strip = true

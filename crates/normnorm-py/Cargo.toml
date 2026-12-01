@@ -1,0 +1,19 @@
+[package]
+name = "normnorm-py"
+description = "Python bindings for NormNorm, a Russian text normalizer for TTS (the wheel is called normnorm)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "normnorm_py"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+normnorm = { path = "../normnorm" }
+# abi3: one wheel for every CPython from 3.12 on (Forge runs 3.12, SecondChain 3.14).
+pyo3 = { version = "0.30", features = ["abi3-py312"] }

@@ -25,6 +25,7 @@ OPTIONS:
         --omit-one-thousand read 1753 as \"тысяча семьсот ...\" instead of \"одна тысяча ...\"
         --no-unitless-money do not read \"в размере 16286,82\" as rubles and kopecks
         --strict-dates      leave non-existent dates (31.11.2026) untouched
+        --no-core           skip the core (numbers, dates, abbreviations, ё): only the stages below run
         --no-yo             do not restore \"ё\"
         --no-acronyms       do not expand acronyms (ТЭЦ, СГК, ...)
         --no-phone-pauses   no commas between groups of digits in phone numbers
@@ -101,6 +102,7 @@ fn parse_args() -> Result<Args, String> {
             "--omit-one-thousand" => a.opts.omit_one_thousand = true,
             "--no-unitless-money" => a.opts.unitless_money = false,
             "--strict-dates" => a.opts.strict_dates = true,
+            "--no-core" => a.opts.core = false,
             "--no-yo" => a.opts.restore_yo = false,
             "--no-acronyms" => a.opts.expand_acronyms = false,
             "--no-phone-pauses" => a.opts.phone_pauses = false,
