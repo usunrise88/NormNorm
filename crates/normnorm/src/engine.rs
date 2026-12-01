@@ -30,6 +30,12 @@ pub struct Options {
     /// Numerals in street names are read in the genitive as navigators do:
     /// "пл. 40 лет Октября" -> "площадь Сорока лет Октября" (off: "сорок лет Октября").
     pub street_numerals_genitive: bool,
+    /// Grammar stage: check (and fix) case and ending agreement. Off by default.
+    pub grammar: crate::check::GrammarMode,
+    /// Minimal confidence for an auto-fix in `GrammarMode::Fix`.
+    pub grammar_fix_threshold: f32,
+    /// Orthoepy stage: respell words into their spoken form. Off by default.
+    pub orthoepy: crate::orthoepy::OrthoepyMode,
 }
 
 impl Default for Options {
@@ -43,6 +49,9 @@ impl Default for Options {
             phone_pauses: true,
             translit_latin: false,
             street_numerals_genitive: true,
+            grammar: crate::check::GrammarMode::Off,
+            grammar_fix_threshold: 0.8,
+            orthoepy: crate::orthoepy::OrthoepyMode::Off,
         }
     }
 }

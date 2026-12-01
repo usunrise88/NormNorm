@@ -1,0 +1,1526 @@
+//! Grammar mode: agreement checks on free text, with optional auto-fix.
+//!
+//! Rules (all work on the core's output, where numbers are already words):
+//! * `num_noun`  — numeral–noun government: "пять услуги" -> "пять услуг", "две документа" -> "два документа";
+//! * `prep_case` — preposition–case government: "к новой услуга" -> "к новой услуге";
+//! * `adj_noun`  — adjective–noun agreement: "новый задолженность" (gender, number, case);
+//! * `pron_verb` — pronoun–verb person/number/gender: "мы пошёл" -> "мы пошли".
+//!
+//! Morphology is rule-based (see `morph`), so a rule speaks only about words it understands, and
+//! a finding is fixed only when it has a single suggestion above the confidence threshold.
+
+use std::ops::Range;
+
+use crate::grammar::{Case, Gender};
+use crate::morph::{AdjReading, NounAnalysis, Slot, adj_form, analyze_adj, analyze_noun, match_case};
+use crate::pipeline::{Stage, StageEdit};
+use crate::text::{is_cyr, is_cyr_upper, read_cyr_word};
+
+/// What to do with grammar findings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GrammarMode {
+    /// Do not check.
+    #[default]
+    Off,
+    /// Report findings in `NormResult::issues`, change nothing.
+    Check,
+    /// Apply findings that have a single suggestion above the threshold; report the rest.
+    Fix,
+}
+
+impl std::str::FromStr for GrammarMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "off" => Ok(GrammarMode::Off),
+            "check" => Ok(GrammarMode::Check),
+            "fix" => Ok(GrammarMode::Fix),
+            _ => Err(format!("grammar mode must be off, check or fix, not {s:?}")),
+        }
+    }
+}
+
+/// A grammar finding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Issue {
+    /// Byte range in the text the grammar stage received (the core's output).
+    pub span: Range<usize>,
+    pub rule_id: &'static str,
+    pub message: String,
+    /// The replacement for `span`, when there is exactly one candidate.
+    pub suggestion: Option<String>,
+    /// Every candidate replacement (more than one: the finding is not auto-fixed).
+    pub candidates: Vec<String>,
+    pub confidence: f32,
+}
+
+#[derive(Clone, Debug)]
+struct Tok {
+    s: usize,
+    e: usize,
+    lower: String,
+    /// Only spaces between the previous token and this one.
+    joined: bool,
+    cap: bool,
+    sent_start: bool,
+    /// Produced by a core rule that spells things out (acronyms, Latin, URLs, phones): not prose.
+    frozen: bool,
+}
+
+/// Words that are never the noun or adjective of a phrase.
+const STOP: &[&str] = &[
+    "я",
+    "ты",
+    "он",
+    "она",
+    "оно",
+    "мы",
+    "вы",
+    "они",
+    "меня",
+    "тебя",
+    "его",
+    "её",
+    "ее",
+    "нас",
+    "вас",
+    "их",
+    "мне",
+    "тебе",
+    "ему",
+    "ей",
+    "нам",
+    "вам",
+    "им",
+    "мной",
+    "мною",
+    "тобой",
+    "ним",
+    "ней",
+    "нею",
+    "нами",
+    "вами",
+    "ними",
+    "нём",
+    "нем",
+    "них",
+    "себя",
+    "себе",
+    "собой",
+    "это",
+    "этот",
+    "эта",
+    "эти",
+    "этого",
+    "этой",
+    "этому",
+    "этим",
+    "этом",
+    "этих",
+    "этими",
+    "эту",
+    "тот",
+    "та",
+    "то",
+    "те",
+    "того",
+    "той",
+    "тому",
+    "тем",
+    "том",
+    "тех",
+    "теми",
+    "ту",
+    "весь",
+    "вся",
+    "всё",
+    "все",
+    "всего",
+    "всей",
+    "всему",
+    "всем",
+    "всех",
+    "всеми",
+    "всю",
+    "сам",
+    "сама",
+    "само",
+    "сами",
+    "самого",
+    "самой",
+    "самому",
+    "самим",
+    "самом",
+    "самих",
+    "мой",
+    "моя",
+    "моё",
+    "мое",
+    "мои",
+    "моего",
+    "моей",
+    "моему",
+    "моим",
+    "моём",
+    "моем",
+    "моих",
+    "моими",
+    "мою",
+    "твой",
+    "твоя",
+    "твоё",
+    "твои",
+    "твоего",
+    "твоей",
+    "твоему",
+    "твоим",
+    "твоём",
+    "твоих",
+    "твою",
+    "свой",
+    "своя",
+    "своё",
+    "свое",
+    "свои",
+    "своего",
+    "своей",
+    "своему",
+    "своим",
+    "своём",
+    "своем",
+    "своих",
+    "своими",
+    "свою",
+    "наш",
+    "наша",
+    "наше",
+    "наши",
+    "нашего",
+    "нашей",
+    "нашему",
+    "нашим",
+    "нашем",
+    "наших",
+    "нашими",
+    "нашу",
+    "ваш",
+    "ваша",
+    "ваше",
+    "ваши",
+    "вашего",
+    "вашей",
+    "вашему",
+    "вашим",
+    "вашем",
+    "ваших",
+    "вашими",
+    "вашу",
+    "чей",
+    "чья",
+    "чьё",
+    "чьи",
+    "кто",
+    "что",
+    "кого",
+    "чего",
+    "кому",
+    "чему",
+    "кем",
+    "чем",
+    "ком",
+    "чём",
+    "никто",
+    "ничто",
+    "ничего",
+    "никого",
+    "сегодня",
+    "завтра",
+    "вчера",
+    "сейчас",
+    "теперь",
+    "потом",
+    "здесь",
+    "там",
+    "тут",
+    "туда",
+    "сюда",
+    "оттуда",
+    "отсюда",
+    "долго",
+    "скоро",
+    "рано",
+    "поздно",
+    "всегда",
+    "никогда",
+    "иногда",
+    "тогда",
+    "когда",
+    "где",
+    "куда",
+    "откуда",
+    "почему",
+    "зачем",
+    "как",
+    "так",
+    "уже",
+    "ещё",
+    "еще",
+    "очень",
+    "только",
+    "тоже",
+    "также",
+    "даже",
+    "лишь",
+    "ли",
+    "же",
+    "бы",
+    "не",
+    "ни",
+    "и",
+    "а",
+    "но",
+    "или",
+    "либо",
+    "чтобы",
+    "если",
+    "хотя",
+    "потому",
+    "поэтому",
+    "вообще",
+    "более",
+    "менее",
+    "много",
+    "мало",
+    "немного",
+    "несколько",
+    "сколько",
+    "столько",
+    "можно",
+    "нужно",
+    "надо",
+    "нельзя",
+    "пожалуйста",
+    "спасибо",
+    "да",
+    "нет",
+    "вот",
+    "вон",
+    "около",
+    "назад",
+    "вперёд",
+    "вперед",
+    "вместе",
+    "сразу",
+    "опять",
+    "снова",
+    "почти",
+    "совсем",
+    "просто",
+    "именно",
+    "примерно",
+    "около",
+    "свыше",
+    "ровно",
+    "дома",
+    "минимум",
+    "максимум",
+    "итого",
+    "далее",
+    "ранее",
+    "позже",
+    "раньше",
+    "больше",
+    "меньше",
+    "лучше",
+    "хуже",
+    "выше",
+    "ниже",
+    "дальше",
+    "ближе",
+    "внутри",
+    "снаружи",
+    "впереди",
+    "сзади",
+    "наверху",
+    "внизу",
+    "ли",
+    "сих",
+    "пор",
+    "такой",
+    "такая",
+    "такое",
+    "такие",
+    "какой",
+    "какая",
+    "какое",
+    "какие",
+    "который",
+    "которая",
+    "которое",
+    "которые",
+    "каждый",
+    "каждая",
+    "каждое",
+    "каждые",
+    "один",
+    "одна",
+    "одно",
+    "одни",
+    "одного",
+    "одной",
+    "одному",
+    "одним",
+    "одном",
+    "одних",
+    "одними",
+    "одну",
+    "другой",
+    "другая",
+    "другое",
+    "другие",
+    "самый",
+    "любой",
+    "иной",
+    "какую",
+    "такую",
+    "ту",
+    "свыше",
+    "справа",
+    "слева",
+    "сначала",
+    "сперва",
+    "сверху",
+    "снизу",
+    "издалека",
+    "домой",
+    "навсегда",
+    "вдвоём",
+    "втроём",
+    "сегодняшний",
+    "надо",
+    "должен",
+    "должна",
+    "должно",
+    "должны",
+    "согласен",
+    "согласна",
+    "рад",
+    "рада",
+    "готов",
+    "готова",
+    "нужен",
+    "нужна",
+    "нужны",
+];
+
+/// Prepositions and the cases they govern (n g d a i p).
+const PREPS: &[(&str, &str)] = &[
+    ("без", "g"),
+    ("для", "g"),
+    ("до", "g"),
+    ("из", "g"),
+    ("от", "g"),
+    ("у", "g"),
+    ("около", "g"),
+    ("после", "g"),
+    ("кроме", "g"),
+    ("против", "g"),
+    ("вокруг", "g"),
+    ("среди", "g"),
+    ("мимо", "g"),
+    ("возле", "g"),
+    ("вместо", "g"),
+    ("ради", "g"),
+    ("из-за", "g"),
+    ("из-под", "g"),
+    ("вдоль", "g"),
+    ("вне", "g"),
+    ("к", "d"),
+    ("ко", "d"),
+    ("благодаря", "d"),
+    ("согласно", "d"),
+    ("вопреки", "d"),
+    ("по", "dap"),
+    ("про", "a"),
+    ("через", "a"),
+    ("сквозь", "a"),
+    ("в", "ap"),
+    ("во", "ap"),
+    ("на", "ap"),
+    ("о", "ap"),
+    ("об", "ap"),
+    ("обо", "ap"),
+    ("при", "p"),
+    ("с", "gai"),
+    ("со", "gai"),
+    ("за", "ai"),
+    ("под", "ai"),
+    ("подо", "ai"),
+    ("над", "i"),
+    ("перед", "i"),
+    ("передо", "i"),
+    ("между", "ig"),
+];
+
+fn prep_cases(w: &str) -> Option<Vec<Case>> {
+    PREPS.iter().find(|(p, _)| *p == w).map(|(_, c)| c.chars().filter_map(Case::from_char).collect())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Q {
+    One(Gender),
+    /// gender: None = два/три/четыре (any)
+    Few(Option<Gender>),
+    Many,
+}
+
+fn numeral(w: &str) -> Option<Q> {
+    Some(match w {
+        "один" => Q::One(Gender::M),
+        "одна" => Q::One(Gender::F),
+        "одно" => Q::One(Gender::N),
+        "два" | "оба" => Q::Few(Some(Gender::M)),
+        "две" | "обе" => Q::Few(Some(Gender::F)),
+        "три" | "четыре" => Q::Few(None),
+        "пять"
+        | "шесть"
+        | "семь"
+        | "восемь"
+        | "девять"
+        | "десять"
+        | "одиннадцать"
+        | "двенадцать"
+        | "тринадцать"
+        | "четырнадцать"
+        | "пятнадцать"
+        | "шестнадцать"
+        | "семнадцать"
+        | "восемнадцать"
+        | "девятнадцать"
+        | "двадцать"
+        | "тридцать"
+        | "сорок"
+        | "пятьдесят"
+        | "шестьдесят"
+        | "семьдесят"
+        | "восемьдесят"
+        | "девяносто"
+        | "сто"
+        | "двести"
+        | "триста"
+        | "четыреста"
+        | "пятьсот"
+        | "шестьсот"
+        | "семьсот"
+        | "восемьсот"
+        | "девятьсот"
+        | "несколько"
+        | "тысяч"
+        | "миллионов"
+        | "миллиардов" => Q::Many,
+        _ => return None,
+    })
+}
+
+struct NumberWords {
+    cardinal: std::collections::HashSet<String>,
+    ordinal: std::collections::HashSet<String>,
+}
+
+fn number_words() -> &'static NumberWords {
+    static W: std::sync::OnceLock<NumberWords> = std::sync::OnceLock::new();
+    W.get_or_init(|| {
+        let mut ns: Vec<u64> = (0..=20).collect();
+        ns.extend((3..=9).map(|t| t * 10));
+        ns.extend((1..=9).map(|h| h * 100));
+        ns.extend([1000, 2000, 5000, 1_000_000, 2_000_000, 5_000_000, 1_000_000_000, 2_000_000_000, 5_000_000_000]);
+        let mut w = NumberWords { cardinal: Default::default(), ordinal: Default::default() };
+        let mut buf = String::new();
+        for &n in &ns {
+            for case in Case::ALL {
+                for g in [Gender::M, Gender::F, Gender::N] {
+                    buf.clear();
+                    crate::numerals::cardinal(&mut buf, n, case, g, false);
+                    w.cardinal.extend(buf.split_whitespace().map(str::to_string));
+                    for pl in [false, true] {
+                        buf.clear();
+                        crate::numerals::ordinal(&mut buf, n, case, g, pl, false);
+                        if let Some(last) = buf.split_whitespace().last() {
+                            w.ordinal.insert(last.replace('ё', "е"));
+                            w.ordinal.insert(last.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        for x in [
+            "двое",
+            "трое",
+            "четверо",
+            "пятеро",
+            "шестеро",
+            "семеро",
+            "восьмеро",
+            "девятеро",
+            "десятеро",
+            "двоих",
+            "троих",
+            "четверых",
+            "пятерых",
+            "двоим",
+            "троим",
+            "двоими",
+            "троими",
+            "оба",
+            "обе",
+            "обоих",
+            "обеих",
+            "обоим",
+            "обеим",
+            "обоими",
+            "обеими",
+            "полтора",
+            "полторы",
+            "полутора",
+            "сколько",
+            "скольких",
+            "несколько",
+            "нескольких",
+            "нескольким",
+            "несколькими",
+            "тысяча",
+            "тысячи",
+            "тысяч",
+            "тысячу",
+            "тысячей",
+            "тысячам",
+            "тысячами",
+            "тысячах",
+            "миллион",
+            "миллиона",
+            "миллионов",
+            "миллиард",
+            "миллиарда",
+            "миллиардов",
+            "ноль",
+            "нуля",
+            "нулю",
+            "нулём",
+            "нуле",
+        ] {
+            w.cardinal.insert(x.to_string());
+        }
+        for x in ["целая", "целой", "целую", "целых", "целым", "целыми"] {
+            w.ordinal.insert(x.to_string());
+        }
+        w
+    })
+}
+
+fn is_number_word(w: &str) -> bool {
+    numeral(w).is_some() || number_words().cardinal.contains(w)
+}
+
+/// An ordinal numeral or a fraction word ("первого", "десятых", "целая"): phrases with them are dates,
+/// fractions and compound ordinals, which the core has already agreed.
+fn is_ordinal_word(w: &str) -> bool {
+    number_words().ordinal.contains(w)
+}
+
+/// Words read in place of symbols in codes and numbers ("48213 слэш 26"): not counted nouns.
+const SYMBOL_WORDS: &[&str] =
+    &["слэш", "слеш", "дробь", "тире", "дефис", "точка", "запятая", "минус", "плюс", "решётка", "звёздочка", "собака", "процент"];
+
+/// Nouns that label a number ("дом пять квартира двенадцать"): a numeral after them is a name, not a count.
+const LABEL_HEADS: &[&str] = &[
+    "дом",
+    "дома",
+    "доме",
+    "квартира",
+    "квартиры",
+    "квартире",
+    "корпус",
+    "корпуса",
+    "строение",
+    "строения",
+    "номер",
+    "номера",
+    "номере",
+    "этаж",
+    "подъезд",
+    "офис",
+    "кабинет",
+    "комната",
+    "участок",
+    "вариант",
+    "пункт",
+    "пункта",
+    "статья",
+    "статьи",
+    "статье",
+    "часть",
+    "глава",
+    "раздел",
+    "страница",
+    "приложение",
+    "приложения",
+    "линия",
+    "маршрут",
+    "автобус",
+    "трамвай",
+    "троллейбус",
+    "палата",
+    "владение",
+    "литера",
+    "помещение",
+    "павильон",
+    "секция",
+    "блок",
+    "окно",
+    "касса",
+    "уровень",
+    "класс",
+    "группа",
+    "размер",
+    "код",
+    "плюс",
+    "минус",
+    "равно",
+    "умножить",
+    "разделить",
+    "версия",
+    "лот",
+    "место",
+    "ряд",
+    "сектор",
+    "вагон",
+    "платформа",
+    "путь",
+    "рейс",
+    "поезд",
+    "канал",
+    "шаг",
+    "этап",
+    "тур",
+    "сезон",
+    "серия",
+    "выпуск",
+    "том",
+    "таблица",
+    "рисунок",
+    "схема",
+    "пример",
+    "задача",
+    "упражнение",
+    "параграф",
+    "тариф",
+    "зона",
+    "ячейка",
+    "абонент",
+    "оператор",
+    "клиент",
+    "добавочный",
+    "кнопку",
+    "кнопка",
+    "цифру",
+    "цифра",
+    "нажмите",
+    "наберите",
+    "скажите",
+    "назовите",
+    "кода",
+    "пин",
+];
+
+fn tokenize(text: &str, frozen: &[Range<usize>]) -> Vec<Tok> {
+    let mut toks: Vec<Tok> = Vec::new();
+    let mut i = 0;
+    let mut last_end = 0;
+    while i < text.len() {
+        let Some(c) = text[i..].chars().next() else { break };
+        if !is_cyr(c) {
+            i += c.len_utf8();
+            continue;
+        }
+        let e = read_cyr_word(text, i);
+        let between = &text[last_end..i];
+        let joined = !toks.is_empty() && !between.is_empty() && between.chars().all(|c| c == ' ' || c == '\u{a0}');
+        let before = text[..i].trim_end();
+        let sent_start = before.is_empty() || before.ends_with(['.', '!', '?', '…', '\n', '"', '«', ':']);
+        let w = &text[i..e];
+        let glued = |c: Option<char>| c.is_some_and(|c| matches!(c, '/' | '\\' | '@' | '_' | '.' | '-') || c.is_ascii_alphanumeric());
+        let glued_after = |c: Option<char>| c.is_some_and(|c| matches!(c, '/' | '\\' | '@' | '_') || c.is_ascii_alphanumeric());
+        let fz = frozen.iter().any(|r| r.start < e && i < r.end)
+            || crate::orthoepy::is_respelled(&w.to_lowercase())
+            || glued(text[..i].chars().next_back())
+            || glued_after(text[e..].chars().next());
+        toks.push(Tok {
+            s: i,
+            e,
+            lower: w.to_lowercase(),
+            joined,
+            cap: w.chars().next().is_some_and(is_cyr_upper),
+            sent_start,
+            frozen: fz,
+        });
+        last_end = e;
+        i = e;
+    }
+    toks
+}
+
+/// A noun or adjective we can analyse: lowercase (or capitalized at a sentence start), not a function word.
+fn content_ok(t: &Tok) -> bool {
+    !t.frozen
+        && (!t.cap || t.sent_start)
+        && !STOP.contains(&t.lower.as_str())
+        && !is_number_word(&t.lower)
+        && prep_cases(&t.lower).is_none()
+        && t.lower.chars().count() >= 3
+}
+
+/// Adjective endings that nouns do not have; a word ending so is taken as a modifier.
+fn distinct_adj(w: &str) -> bool {
+    let n = w.chars().count();
+    n >= 4
+        && (["ый", "ые", "ого", "ому", "ую", "ыми", "ых", "ое", "юю", "яя"].iter().any(|e| w.ends_with(e))
+            || (n >= 5 && (w.ends_with("ым") || w.ends_with("ими"))))
+        && !analyze_adj(w).is_empty()
+}
+
+/// Analyses we take seriously: within 10 points of the best prior and at least 60.
+fn noun_group(w: &str) -> (Vec<NounAnalysis>, u8) {
+    let all = analyze_noun(w);
+    let best = all.iter().map(|a| a.paradigm.prior).max().unwrap_or(0);
+    let plausible: Vec<NounAnalysis> = all.into_iter().filter(|a| a.paradigm.prior >= 60).collect();
+    (plausible, best)
+}
+
+fn top(group: &[NounAnalysis], best: u8) -> Vec<&NounAnalysis> {
+    group.iter().filter(|a| a.paradigm.prior + 10 > best).collect()
+}
+
+/// (slot, case) readings of a noun analysis; the 2nd locative after в/на counts as prepositional.
+fn noun_slots(a: &NounAnalysis, locative: bool) -> Vec<(Slot, Case)> {
+    let mut v = Vec::new();
+    for &(pl, c) in &a.readings {
+        v.push((Slot::of(a.paradigm.gender, pl), c));
+        if locative && !pl && c == Case::Dat && a.paradigm.gender == Gender::M {
+            v.push((Slot::M, Case::Prep));
+        }
+    }
+    v
+}
+
+fn adj_has(rs: &[AdjReading], slot: Slot, case: Case) -> bool {
+    rs.iter().any(|r| r.slot == slot && r.case == case)
+}
+
+/// Forms of an adjective (all its readings' stems/kinds) for a slot and case. Animacy unknown -> inanimate.
+fn adj_forms(rs: &[AdjReading], slot: Slot, case: Case, animate: bool) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for r in rs {
+        let f = adj_form(r.kind, &r.stem, slot, case, animate);
+        if !v.contains(&f) {
+            v.push(f);
+        }
+    }
+    v
+}
+
+struct Ctx<'a> {
+    text: &'a str,
+    toks: Vec<Tok>,
+    issues: Vec<Issue>,
+}
+
+impl Ctx<'_> {
+    fn word(&self, i: usize) -> &str {
+        &self.text[self.toks[i].s..self.toks[i].e]
+    }
+
+    /// Rebuilds the text of tokens `a..=b` with some words replaced (lowercase replacements get the case of the original).
+    fn phrase(&self, a: usize, b: usize, repl: &[(usize, String)]) -> String {
+        let mut s = String::new();
+        for i in a..=b {
+            if i > a {
+                s.push_str(&self.text[self.toks[i - 1].e..self.toks[i].s]);
+            }
+            match repl.iter().find(|(k, _)| *k == i) {
+                Some((_, w)) => s.push_str(&match_case(self.word(i), w)),
+                None => s.push_str(self.word(i)),
+            }
+        }
+        s
+    }
+
+    fn push(&mut self, a: usize, b: usize, rule_id: &'static str, message: String, mut cands: Vec<Vec<(usize, String)>>, conf: f32) {
+        // keep only the candidates that change the fewest words
+        cands.retain(|c| !c.is_empty());
+        let changed = |c: &Vec<(usize, String)>| c.iter().filter(|(k, w)| self.toks[*k].lower != *w).count();
+        cands.retain(|c| changed(c) > 0);
+        if let Some(min) = cands.iter().map(changed).min() {
+            cands.retain(|c| changed(c) == min);
+        }
+        let mut texts: Vec<String> = Vec::new();
+        for c in &cands {
+            let t = self.phrase(a, b, c);
+            if !texts.contains(&t) {
+                texts.push(t);
+            }
+        }
+        let suggestion = if texts.len() == 1 { Some(texts[0].clone()) } else { None };
+        self.issues.push(Issue { span: self.toks[a].s..self.toks[b].e, rule_id, message, suggestion, candidates: texts, confidence: conf });
+    }
+
+    /// Indices of distinct adjectives starting at `i` (at most 2), and the index of the head after them.
+    fn phrase_from(&self, i: usize) -> Option<(Vec<usize>, usize)> {
+        let mut mods = Vec::new();
+        let mut k = i;
+        while k < self.toks.len() && mods.len() < 2 {
+            let t = &self.toks[k];
+            if !t.joined || !content_ok(t) {
+                return None;
+            }
+            let next_ok = k + 1 < self.toks.len() && self.toks[k + 1].joined && content_ok(&self.toks[k + 1]);
+            let modifier = distinct_adj(&t.lower)
+                || (next_ok
+                    && !distinct_adj(&self.toks[k + 1].lower)
+                    && !analyze_adj(&t.lower).is_empty()
+                    && noun_group(&t.lower).1 < 85
+                    && noun_group(&self.toks[k + 1].lower).1 >= 75);
+            if modifier && next_ok {
+                mods.push(k);
+                k += 1;
+            } else {
+                return Some((mods, k));
+            }
+        }
+        let t = self.toks.get(k)?;
+        if t.joined && content_ok(t) { Some((mods, k)) } else { None }
+    }
+
+    fn num_noun(&mut self) {
+        for i in 0..self.toks.len() {
+            if self.toks[i].frozen {
+                continue;
+            }
+            let Some(q) = numeral(&self.toks[i].lower) else { continue };
+            // compound numerals: the last word governs
+            if self.toks.get(i + 1).is_some_and(|t| t.joined && is_number_word(&t.lower)) {
+                continue;
+            }
+            if i > 0 {
+                let p = &self.toks[i - 1];
+                if LABEL_HEADS.contains(&p.lower.as_str())
+                    || SYMBOL_WORDS.contains(&p.lower.as_str())
+                    || is_number_word(&p.lower) && p.joined && numeral(&p.lower).is_none()
+                {
+                    continue;
+                }
+                if let Some(cs) = prep_cases(&p.lower) {
+                    if p.joined && !cs.contains(&Case::Acc) {
+                        continue; // "к пяти": the numeral itself would be in another case
+                    }
+                }
+            }
+            if self.toks.get(i + 1).is_some_and(|t| is_ordinal_word(&t.lower) || SYMBOL_WORDS.contains(&t.lower.as_str())) {
+                continue;
+            }
+            let Some((mods, h)) = self.phrase_from(i + 1) else { continue };
+            if LABEL_HEADS.contains(&self.toks[h].lower.as_str())
+                || SYMBOL_WORDS.contains(&self.toks[h].lower.as_str())
+                || distinct_adj(&self.toks[h].lower)
+                || self.toks[i + 1..=h].iter().any(|t| is_ordinal_word(&t.lower))
+            {
+                continue;
+            }
+            let (group, best) = noun_group(&self.toks[h].lower);
+            if group.is_empty() || best < 75 {
+                continue;
+            }
+            let mod_rs: Vec<Vec<AdjReading>> = mods.iter().map(|&m| analyze_adj(&self.toks[m].lower)).collect();
+            // what the noun and its modifiers must be
+            let ok = group.iter().any(|a| match q {
+                Q::One(g) => {
+                    a.paradigm.gender == g
+                        && a.readings.iter().any(|&(pl, c)| !pl && (c == Case::Nom || c == Case::Acc))
+                        && mod_rs.iter().all(|rs| adj_has(rs, Slot::of(g, false), Case::Nom) || adj_has(rs, Slot::of(g, false), Case::Acc))
+                }
+                Q::Few(g) => {
+                    g.is_none_or(|g| (g == Gender::F) == (a.paradigm.gender == Gender::F))
+                        && a.readings.contains(&(false, Case::Gen))
+                        && mod_rs.iter().all(|rs| adj_has(rs, Slot::Pl, Case::Gen) || adj_has(rs, Slot::Pl, Case::Nom))
+                }
+                Q::Many => a.readings.contains(&(true, Case::Gen)) && mod_rs.iter().all(|rs| adj_has(rs, Slot::Pl, Case::Gen)),
+            });
+            if ok {
+                continue;
+            }
+            let mut cands: Vec<Vec<(usize, String)>> = Vec::new();
+            let mut conf = 1.0f32;
+            for a in top(&group, best) {
+                let p = &a.paradigm;
+                let mut c: Vec<(usize, String)> = Vec::new();
+                match q {
+                    Q::One(g) => {
+                        if p.gender != g {
+                            let num = match (self.toks[i].lower.as_str(), p.gender) {
+                                (_, Gender::M) => "один",
+                                (_, Gender::F) => "одна",
+                                (_, Gender::N) => "одно",
+                            };
+                            c.push((i, num.to_string()));
+                        }
+                        c.push((h, p.form(false, Case::Nom).to_string()));
+                        for (k, rs) in mods.iter().zip(&mod_rs) {
+                            if let Some(f) = adj_forms(rs, Slot::of(p.gender, false), Case::Nom, false).first() {
+                                c.push((*k, f.clone()));
+                            }
+                        }
+                        conf = conf.min(p.conf[0][0] as f32 / 100.0);
+                    }
+                    Q::Few(g) => {
+                        if let Some(g) = g {
+                            if (g == Gender::F) != (p.gender == Gender::F) {
+                                let num = match (self.toks[i].lower.as_str(), p.gender) {
+                                    ("оба" | "обе", Gender::F) => "обе",
+                                    ("оба" | "обе", _) => "оба",
+                                    (_, Gender::F) => "две",
+                                    _ => "два",
+                                };
+                                c.push((i, num.to_string()));
+                            }
+                        }
+                        c.push((h, p.form(false, Case::Gen).to_string()));
+                        for (k, rs) in mods.iter().zip(&mod_rs) {
+                            if !adj_has(rs, Slot::Pl, Case::Gen) && !adj_has(rs, Slot::Pl, Case::Nom) {
+                                if let Some(f) = adj_forms(rs, Slot::Pl, Case::Gen, false).first() {
+                                    c.push((*k, f.clone()));
+                                }
+                            }
+                        }
+                        conf = conf.min(p.conf[0][1] as f32 / 100.0);
+                    }
+                    Q::Many => {
+                        c.push((h, p.form(true, Case::Gen).to_string()));
+                        for (k, rs) in mods.iter().zip(&mod_rs) {
+                            if let Some(f) = adj_forms(rs, Slot::Pl, Case::Gen, false).first() {
+                                c.push((*k, f.clone()));
+                            }
+                        }
+                        conf = conf.min(p.conf[1][1] as f32 / 100.0);
+                    }
+                }
+                conf = conf.min(p.prior as f32 / 100.0);
+                cands.push(c);
+            }
+            let msg = format!("«{}» does not agree with the numeral «{}»", self.word(h), self.word(i));
+            self.push(i, h, "num_noun", msg, cands, 0.95 * conf);
+        }
+    }
+
+    fn prep_case(&mut self) {
+        for i in 0..self.toks.len() {
+            if self.toks[i].frozen {
+                continue;
+            }
+            let Some(cases) = prep_cases(&self.toks[i].lower) else { continue };
+            // a compound preposition or a numeral right after: not ours
+            let Some((mods, h)) = self.phrase_from(i + 1) else { continue };
+            if self.toks[i + 1..=h].iter().any(|t| is_number_word(&t.lower) || is_ordinal_word(&t.lower)) {
+                continue;
+            }
+            let locative = matches!(self.toks[i].lower.as_str(), "в" | "во" | "на");
+            let head = self.toks[h].lower.clone();
+            let head_adj = analyze_adj(&head);
+            let (group, best) = noun_group(&head);
+            let head_is_adj = distinct_adj(&head);
+            if !head_is_adj && (group.is_empty() || best < 75) {
+                continue;
+            }
+            // "с ремонтом лифт ...": the first word may itself be the governed noun, and the next word starts a clause
+            let noun_alt = mods.iter().any(|&m| {
+                !distinct_adj(&self.toks[m].lower)
+                    && noun_group(&self.toks[m].lower)
+                        .0
+                        .iter()
+                        .filter(|a| a.paradigm.prior >= 75)
+                        .any(|a| noun_slots(a, locative).iter().any(|(_, c)| cases.contains(c)))
+            });
+            if noun_alt {
+                continue;
+            }
+            let mod_rs: Vec<Vec<AdjReading>> = mods.iter().map(|&m| analyze_adj(&self.toks[m].lower)).collect();
+            let mut head_slots: Vec<(Slot, Case)> = group.iter().flat_map(|a| noun_slots(a, locative)).collect();
+            head_slots.extend(head_adj.iter().map(|r| (r.slot, r.case)));
+            let ok = head_slots.iter().any(|&(s, c)| cases.contains(&c) && mod_rs.iter().all(|rs| adj_has(rs, s, c)));
+            if ok {
+                continue;
+            }
+            let mut cands: Vec<Vec<(usize, String)>> = Vec::new();
+            let mut conf = 1.0f32;
+            if head_is_adj && group.iter().all(|a| a.paradigm.prior < 75) {
+                // substantivized adjective alone ("без новых"): re-inflect it, keeping slot
+                for &c in &cases {
+                    let slots: Vec<Slot> = {
+                        let mut v: Vec<Slot> = head_adj.iter().map(|r| r.slot).collect();
+                        v.dedup();
+                        v
+                    };
+                    for s in slots {
+                        for f in adj_forms(&head_adj, s, c, false) {
+                            cands.push(vec![(h, f)]);
+                        }
+                    }
+                }
+                conf = 0.7;
+            } else {
+                for a in top(&group, best) {
+                    let p = &a.paradigm;
+                    let mut numbers: Vec<bool> = a.readings.iter().map(|r| r.0).collect();
+                    numbers.dedup();
+                    for &pl in &numbers {
+                        for &c in &cases {
+                            let slot = Slot::of(p.gender, pl);
+                            let mut cand =
+                                vec![(h, if c == Case::Acc { p.acc(pl, p.animate.unwrap_or(false)) } else { p.form(pl, c) }.to_string())];
+                            for (k, rs) in mods.iter().zip(&mod_rs) {
+                                if adj_has(rs, slot, c) {
+                                    cand.push((*k, self.toks[*k].lower.clone()));
+                                } else if let Some(f) = adj_forms(rs, slot, c, p.animate.unwrap_or(false)).first() {
+                                    cand.push((*k, f.clone()));
+                                }
+                            }
+                            conf = conf.min(p.conf[pl as usize][c.idx()] as f32 / 100.0);
+                            cands.push(cand);
+                        }
+                    }
+                    conf = conf.min(p.prior as f32 / 100.0);
+                }
+            }
+            let msg = format!("«{}» governs {}; «{}» is in another case", self.word(i), case_names(&cases), self.word(h));
+            self.push(i + 1, h, "prep_case", msg, cands, 0.9 * conf);
+        }
+    }
+
+    fn adj_noun(&mut self) {
+        for i in 0..self.toks.len().saturating_sub(1) {
+            let t = &self.toks[i];
+            if !content_ok(t) || !distinct_adj(&t.lower) || is_ordinal_word(&t.lower) {
+                continue;
+            }
+            // governed phrases are checked by prep_case / num_noun
+            if i > 0 && self.toks[i].joined {
+                let p = &self.toks[i - 1].lower;
+                if prep_cases(p).is_some() || is_number_word(p) || distinct_adj(p) {
+                    continue;
+                }
+            }
+            let h = i + 1;
+            let ht = &self.toks[h];
+            if !ht.joined || !content_ok(ht) || distinct_adj(&ht.lower) {
+                continue;
+            }
+            let (group, best) = noun_group(&ht.lower);
+            if group.is_empty() || best < 75 {
+                continue;
+            }
+            let rs = analyze_adj(&t.lower);
+            let ok = group.iter().any(|a| noun_slots(a, false).iter().any(|&(s, c)| adj_has(&rs, s, c)));
+            if ok {
+                continue;
+            }
+            let adj_cases: Vec<Case> = rs.iter().map(|r| r.case).collect();
+            let mut cands: Vec<Vec<(usize, String)>> = Vec::new();
+            let mut conf = 0.85f32;
+            for a in top(&group, best) {
+                for (s, c) in noun_slots(a, false) {
+                    if adj_cases.contains(&c) {
+                        for f in adj_forms(&rs, s, c, a.paradigm.animate.unwrap_or(false)) {
+                            cands.push(vec![(i, f)]);
+                        }
+                    }
+                }
+                conf = conf.min(a.paradigm.prior as f32 / 100.0);
+            }
+            let msg = format!("«{}» does not agree with «{}» in gender, number or case", self.word(i), self.word(h));
+            self.push(i, h, "adj_noun", msg, cands, 0.9 * conf);
+        }
+    }
+
+    fn pron_verb(&mut self) {
+        for i in 0..self.toks.len().saturating_sub(1) {
+            if self.toks[i].frozen {
+                continue;
+            }
+            let p = self.toks[i].lower.as_str();
+            // (person 1..3, plural, gender for the 3rd singular)
+            let (person, plural, gender) = match p {
+                "я" => (1, false, None),
+                "ты" => (2, false, None),
+                "он" => (3, false, Some(Gender::M)),
+                "она" => (3, false, Some(Gender::F)),
+                "оно" => (3, false, Some(Gender::N)),
+                "мы" => (1, true, None),
+                "вы" => (2, true, None),
+                "они" => (3, true, None),
+                _ => continue,
+            };
+            let v = &self.toks[i + 1];
+            if !v.joined || v.cap || STOP.contains(&v.lower.as_str()) || is_number_word(&v.lower) || prep_cases(&v.lower).is_some() {
+                continue;
+            }
+            let w = v.lower.clone();
+            if !analyze_adj(&w).is_empty() || !crate::morph::analyze_noun(&w).iter().all(|a| a.paradigm.prior < 100) {
+                continue;
+            }
+            if let Some((vp, vg, conf)) = past_form(&w) {
+                let need_pl = plural;
+                let bad = vp != need_pl || (!vp && person == 3 && vg != gender) || (!vp && person != 3 && vg == Some(Gender::N));
+                if !bad {
+                    continue;
+                }
+                let cands: Vec<Vec<(usize, String)>> = if need_pl {
+                    past_to(&w, None).map(|f| vec![vec![(i + 1, f)]]).unwrap_or_default()
+                } else if let Some(g) = gender {
+                    past_to(&w, Some(g)).map(|f| vec![vec![(i + 1, f)]]).unwrap_or_default()
+                } else {
+                    [Gender::M, Gender::F].iter().filter_map(|&g| past_to(&w, Some(g))).map(|f| vec![(i + 1, f)]).collect()
+                };
+                let msg = format!("«{}» does not agree with «{}»", self.word(i + 1), self.word(i));
+                self.push(i + 1, i + 1, "pron_verb", msg, cands, conf);
+                continue;
+            }
+            if let Some((vperson, vplural, conj)) = present_form(&w) {
+                if vperson == person && vplural == plural {
+                    continue;
+                }
+                let cands: Vec<Vec<(usize, String)>> =
+                    present_to(&w, conj, person, plural).map(|f| vec![vec![(i + 1, f)]]).unwrap_or_default();
+                let msg = format!("«{}» does not agree with «{}» in person or number", self.word(i + 1), self.word(i));
+                self.push(i + 1, i + 1, "pron_verb", msg, cands, 0.6);
+            }
+        }
+    }
+}
+
+fn case_names(cs: &[Case]) -> String {
+    cs.iter()
+        .map(|c| match c {
+            Case::Nom => "the nominative",
+            Case::Gen => "the genitive",
+            Case::Dat => "the dative",
+            Case::Acc => "the accusative",
+            Case::Ins => "the instrumental",
+            Case::Prep => "the prepositional",
+        })
+        .collect::<Vec<_>>()
+        .join(" or ")
+}
+
+const PAST_STOP: &[&str] = &[
+    "стол",
+    "пол",
+    "угол",
+    "посол",
+    "мало",
+    "немало",
+    "тепло",
+    "светло",
+    "около",
+    "весело",
+    "смело",
+    "тяжело",
+    "зло",
+    "дела",
+    "села",
+    "тела",
+    "сила",
+    "мила",
+    "крыло",
+    "дело",
+    "тело",
+    "село",
+    "мило",
+    "или",
+    "роли",
+    "боли",
+    "соли",
+    "воли",
+    "доли",
+    "мысли",
+    "были",
+    "дали",
+    "нули",
+    "рубли",
+    "кабели",
+    "отели",
+    "модели",
+    "цели",
+    "недели",
+    "земли",
+    "пыли",
+    "бели",
+    "ели",
+];
+
+/// A past-tense verb form: (plural, gender for the singular, confidence).
+fn past_form(w: &str) -> Option<(bool, Option<Gender>, f32)> {
+    if PAST_STOP.contains(&w) || w.chars().count() < 3 {
+        return None;
+    }
+    let (stem, pl, g, conf) = if let Some(s) = w.strip_suffix("ли") {
+        (s, true, None, 0.9)
+    } else if let Some(s) = w.strip_suffix("ла") {
+        (s, false, Some(Gender::F), 0.9)
+    } else if let Some(s) = w.strip_suffix("ло") {
+        (s, false, Some(Gender::N), 0.6)
+    } else {
+        let s = w.strip_suffix("л")?;
+        (s, false, Some(Gender::M), 0.9)
+    };
+    let last = stem.chars().next_back()?;
+    if !crate::text::is_vowel(last) && !w.ends_with("шёл") && !(stem.ends_with("шл")) {
+        return None;
+    }
+    Some((pl, g, conf))
+}
+
+/// The past form for `gender` (None = plural).
+fn past_to(w: &str, gender: Option<Gender>) -> Option<String> {
+    let stem = if let Some(s) = w.strip_suffix("шёл") {
+        format!("{s}шл")
+    } else {
+        ["ли", "ла", "ло", "л"].iter().find_map(|e| w.strip_suffix(e)).map(str::to_string)?
+    };
+    let shl = stem.ends_with("шл");
+    Some(match gender {
+        None => {
+            if shl {
+                format!("{stem}и")
+            } else {
+                format!("{stem}ли")
+            }
+        }
+        Some(Gender::M) => {
+            if shl {
+                format!("{}шёл", stem.strip_suffix("шл").unwrap_or(&stem))
+            } else {
+                format!("{stem}л")
+            }
+        }
+        Some(Gender::F) => {
+            if shl {
+                format!("{stem}а")
+            } else {
+                format!("{stem}ла")
+            }
+        }
+        Some(Gender::N) => {
+            if shl {
+                format!("{stem}о")
+            } else {
+                format!("{stem}ло")
+            }
+        }
+    })
+}
+
+/// A present/future form: (person, plural, conjugation 1|2).
+fn present_form(w: &str) -> Option<(u8, bool, u8)> {
+    if w.chars().count() < 4 {
+        return None;
+    }
+    const E: &[(&str, u8, bool, u8)] = &[
+        ("ешь", 2, false, 1),
+        ("ёшь", 2, false, 1),
+        ("ишь", 2, false, 2),
+        ("ете", 2, true, 1),
+        ("ёте", 2, true, 1),
+        ("ите", 2, true, 2),
+        ("ем", 1, true, 1),
+        ("ём", 1, true, 1),
+        ("им", 1, true, 2),
+        ("ет", 3, false, 1),
+        ("ёт", 3, false, 1),
+        ("ит", 3, false, 2),
+        ("ют", 3, true, 1),
+        ("ут", 3, true, 1),
+        ("ят", 3, true, 2),
+        ("ат", 3, true, 2),
+    ];
+    E.iter().find(|(e, ..)| w.ends_with(e)).map(|&(_, p, pl, c)| (p, pl, c))
+}
+
+fn present_to(w: &str, conj: u8, person: u8, plural: bool) -> Option<String> {
+    const ENDS: &[&str] = &["ешь", "ёшь", "ишь", "ете", "ёте", "ите", "ем", "ём", "им", "ет", "ёт", "ит", "ют", "ут", "ят", "ат"];
+    let e = ENDS.iter().find(|e| w.ends_with(*e))?;
+    let stem = w.strip_suffix(e)?;
+    let yo = e.contains('ё');
+    let last = stem.chars().next_back()?;
+    let vowel = crate::text::is_vowel(last) || last == 'ь';
+    let sib = crate::morph::is_sib(last);
+    let ending = match (conj, person, plural) {
+        (_, 1, false) => {
+            if vowel {
+                "ю"
+            } else {
+                "у"
+            }
+        }
+        (1, 2, false) => {
+            if yo {
+                "ёшь"
+            } else {
+                "ешь"
+            }
+        }
+        (1, 3, false) => {
+            if yo {
+                "ёт"
+            } else {
+                "ет"
+            }
+        }
+        (1, 1, true) => {
+            if yo {
+                "ём"
+            } else {
+                "ем"
+            }
+        }
+        (1, 2, true) => {
+            if yo {
+                "ёте"
+            } else {
+                "ете"
+            }
+        }
+        (1, 3, true) => {
+            if vowel {
+                "ют"
+            } else {
+                "ут"
+            }
+        }
+        (_, 2, false) => "ишь",
+        (_, 3, false) => "ит",
+        (_, 1, true) => "им",
+        (_, 2, true) => "ите",
+        (_, 3, true) => {
+            if sib {
+                "ат"
+            } else {
+                "ят"
+            }
+        }
+        _ => return None,
+    };
+    Some(format!("{stem}{ending}"))
+}
+
+/// Runs the checks; in `Fix` mode applies single-candidate findings at or above `threshold`.
+/// Returns the (possibly fixed) text, the applied edits and the remaining issues.
+/// `frozen`: byte ranges of `text` that must not be read as prose (spelled-out acronyms, Latin, URLs, phones).
+pub(crate) fn run(text: &str, mode: GrammarMode, threshold: f32, frozen: &[Range<usize>]) -> (String, Vec<StageEdit>, Vec<Issue>) {
+    if mode == GrammarMode::Off {
+        return (text.to_string(), Vec::new(), Vec::new());
+    }
+    let mut cx = Ctx { text, toks: tokenize(text, frozen), issues: Vec::new() };
+    cx.num_noun();
+    cx.prep_case();
+    cx.adj_noun();
+    cx.pron_verb();
+    let mut issues = cx.issues;
+    issues.sort_by_key(|i| (i.span.start, i.span.end));
+    // one finding per place: keep the first (num_noun / prep_case before adj_noun)
+    let mut seen: Vec<Range<usize>> = Vec::new();
+    issues.retain(|i| {
+        if seen.iter().any(|r| r.start < i.span.end && i.span.start < r.end) {
+            false
+        } else {
+            seen.push(i.span.clone());
+            true
+        }
+    });
+    if mode != GrammarMode::Fix {
+        return (text.to_string(), Vec::new(), issues);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut edits = Vec::new();
+    let mut rest = Vec::new();
+    for is in issues {
+        match &is.suggestion {
+            Some(s) if is.confidence >= threshold => {
+                out.push_str(&text[copied..is.span.start]);
+                out.push_str(s);
+                copied = is.span.end;
+                edits.push(StageEdit {
+                    stage: Stage::Grammar,
+                    span: is.span.clone(),
+                    rule_id: is.rule_id.to_string(),
+                    before: text[is.span.clone()].to_string(),
+                    after: s.clone(),
+                    confidence: is.confidence,
+                });
+            }
+            _ => rest.push(is),
+        }
+    }
+    out.push_str(&text[copied..]);
+    (out, edits, rest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fix(s: &str) -> String {
+        run(s, GrammarMode::Fix, 0.8, &[]).0
+    }
+
+    fn issues(s: &str) -> Vec<Issue> {
+        run(s, GrammarMode::Check, 0.8, &[]).2
+    }
+
+    #[test]
+    fn numerals() {
+        assert_eq!(fix("у вас пять задолженности"), "у вас пять задолженностей");
+        assert_eq!(fix("три задолженностей"), "три задолженности");
+        assert_eq!(fix("две документа"), "два документа");
+        assert_eq!(fix("пять услуги"), "пять услуг");
+        assert_eq!(fix("одна услуги"), "одна услуга");
+        assert_eq!(fix("дом пять квартира двенадцать"), "дом пять квартира двенадцать");
+        assert_eq!(fix("две тысячи рублей и пять минут"), "две тысячи рублей и пять минут");
+    }
+
+    #[test]
+    fn prepositions() {
+        assert_eq!(fix("обратитесь к новой услуга"), "обратитесь к новой услуге");
+        assert_eq!(fix("без задолженность"), "без задолженности");
+        assert_eq!(fix("в лесу и на мосту"), "в лесу и на мосту");
+        assert_eq!(fix("в течение двух часов"), "в течение двух часов");
+        assert!(issues("в новом доме по крайней мере с уважением").is_empty());
+    }
+
+    #[test]
+    fn adjectives() {
+        let i = issues("новый задолженность");
+        assert_eq!(i.len(), 1);
+        assert_eq!(i[0].rule_id, "adj_noun");
+        assert!(issues("новая задолженность").is_empty());
+    }
+
+    #[test]
+    fn pronouns() {
+        assert_eq!(fix("мы пошёл домой"), "мы пошли домой");
+        assert_eq!(fix("она оплатил счёт"), "она оплатила счёт");
+        assert_eq!(fix("он оплатила"), "он оплатил");
+        assert_eq!(fix("вы был правы"), "вы были правы");
+        let i = issues("мы делает");
+        assert_eq!(i[0].suggestion.as_deref(), Some("делаем"));
+        assert_eq!(fix("мы делает"), "мы делает"); // present-tense findings are below the threshold
+    }
+}
