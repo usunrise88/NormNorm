@@ -129,3 +129,158 @@ fn nothing_else_is_made_up_in_correct_address_text() {
         assert_eq!(n.normalize(s), s);
     }
 }
+
+// ---------------------------------------------------------------- properties over generated phrases
+
+use normnorm::morph::{agree_case, noun_paradigm};
+use normnorm::numerals::cardinal;
+
+/// Prepositions with the cases they govern (the single-case ones first), as the checker has them.
+const PREPS: &[(&str, &[Case])] = &[
+    ("к", &[Case::Dat]),
+    ("от", &[Case::Gen]),
+    ("для", &[Case::Gen]),
+    ("до", &[Case::Gen]),
+    ("из", &[Case::Gen]),
+    ("у", &[Case::Gen]),
+    ("без", &[Case::Gen]),
+    ("около", &[Case::Gen]),
+    ("после", &[Case::Gen]),
+    ("над", &[Case::Ins]),
+    ("перед", &[Case::Ins]),
+    ("о", &[Case::Prep]),
+    ("при", &[Case::Prep]),
+    ("с", &[Case::Gen, Case::Ins]),
+    ("на", &[Case::Prep]),
+    ("в", &[Case::Prep]),
+    ("через", &[Case::Acc]),
+    ("за", &[Case::Ins]),
+];
+const NOUNS: &[&str] = &[
+    "гость",
+    "человек",
+    "час",
+    "день",
+    "рубль",
+    "услуга",
+    "задолженность",
+    "минута",
+    "дом",
+    "проспект",
+    "улица",
+    "квартира",
+    "заявка",
+    "ребёнок",
+    "друг",
+];
+// no thousands: the noun after «тысяча» is a genitive plural whatever the case of the phrase («к двум тысячам гостей»), the generator makes it agree
+const NUMBERS: &[u64] = &[1, 2, 3, 4, 5, 8, 11, 12, 14, 21, 22, 25, 32, 101, 102, 111];
+
+/// "в двадцати одном гостях" and the like, built by the generators of the crate: numeral and noun in `case`.
+fn phrase(prep: &str, n: u64, noun: &str, case: Case) -> Option<String> {
+    let p = noun_paradigm(noun, None, None)?;
+    // the generator has no animate accusative of the numerals ("одного", "двух")
+    if case == Case::Acc && p.animate == Some(true) {
+        return None;
+    }
+    let mut num = String::new();
+    cardinal(&mut num, n, case, p.gender, false);
+    let counted = agree_case(n, noun, case)?;
+    Some(format!("{prep} {num} {counted}"))
+}
+
+#[test]
+fn right_phrases_after_a_preposition_are_left_alone() {
+    let norm = fix_at(0.5);
+    let mut seen = 0;
+    for &(prep, cases) in PREPS {
+        for &case in cases {
+            for noun in NOUNS {
+                for &n in NUMBERS {
+                    let Some(text) = phrase(prep, n, noun, case) else { continue };
+                    let r = norm.process(&text);
+                    let ours: Vec<_> = r.edits.iter().filter(|e| e.rule_id == "num_case").collect();
+                    assert!(ours.is_empty(), "«{text}» is right, but num_case made it «{}»", r.text);
+                    seen += 1;
+                }
+            }
+        }
+    }
+    assert!(seen > 1000, "{seen}");
+}
+
+#[test]
+fn a_numeral_in_the_wrong_case_gets_the_case_of_its_noun() {
+    // the numeral is built in another case than the preposition asks for, the noun is right: the numeral is put right.
+    // Only for the nouns the dictionary knows (prior 100): for a guessed noun the rule keeps its hands off (a wrong guess would change right text).
+    let norm = fix_at(0.5);
+    let mut by_noun: std::collections::BTreeMap<&str, (u32, u32)> = Default::default();
+    let mut missed = Vec::new();
+    for &(prep, cases) in PREPS {
+        let [case] = cases else { continue };
+        if *case == Case::Acc {
+            continue;
+        }
+        for noun in NOUNS {
+            for &n in NUMBERS {
+                let Some(right) = phrase(prep, n, noun, *case) else { continue };
+                for wrong_case in [Case::Nom, Case::Gen, Case::Dat, Case::Ins, Case::Prep] {
+                    if wrong_case == *case {
+                        continue;
+                    }
+                    let p = noun_paradigm(noun, None, None).unwrap();
+                    let (mut num, mut right_num) = (String::new(), String::new());
+                    cardinal(&mut num, n, wrong_case, p.gender, false);
+                    cardinal(&mut right_num, n, *case, p.gender, false);
+                    if num == right_num {
+                        continue; // the same word in both cases: nothing is wrong
+                    }
+                    let counted = agree_case(n, noun, *case).unwrap();
+                    let wrong = format!("{prep} {num} {counted}");
+                    let e = by_noun.entry(noun).or_default();
+                    e.0 += 1;
+                    if norm.normalize(&wrong) == right {
+                        e.1 += 1;
+                    } else {
+                        missed.push(format!("{wrong} -> {}", norm.normalize(&wrong)));
+                    }
+                }
+            }
+        }
+    }
+    let known = |noun: &str| analyze_noun(noun).first().is_some_and(|a| a.paradigm.prior == 100);
+    let (mut seen, mut fixed) = (0, 0);
+    let mut weak = Vec::new();
+    for (noun, &(s, f)) in &by_noun {
+        // "дом" labels a number («дом двадцать один»): the rules leave a numeral after it, and before it, alone
+        if known(noun) && *noun != "дом" {
+            seen += s;
+            fixed += f;
+            if f * 100 < s * 85 {
+                weak.push(format!(
+                    "{noun}: fixed {f} of {s}; misses: {:?}",
+                    missed.iter().filter(|m| m.contains(noun)).take(12).collect::<Vec<_>>()
+                ));
+            }
+        }
+    }
+    eprintln!("a numeral put right: {fixed} of {seen} cases of the dictionary nouns");
+    assert!(weak.is_empty(), "{}", weak.join("\n"));
+    assert!(seen > 1500, "{seen} cases of the nouns of the dictionary");
+    assert!(fixed * 100 >= seen * 90, "fixed {fixed} of {seen}");
+}
+
+#[test]
+fn thousands_govern_the_genitive_and_are_left_alone() {
+    let norm = fix_at(0.5);
+    for s in [
+        "к двум тысячам гостей",
+        "с двумя тысячами гостей",
+        "от пяти тысяч гостей",
+        "о двадцати одной тысяче гостей",
+        "для двух миллионов человек",
+        "с одной тысячей гостей",
+    ] {
+        assert_eq!(norm.normalize(s), s);
+    }
+}
