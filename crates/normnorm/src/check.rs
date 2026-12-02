@@ -1000,8 +1000,8 @@ impl Ctx<'_> {
                     continue;
                 }
                 if let Some(cs) = prep_cases(&p.lower) {
-                    if p.joined && !cs.contains(&Case::Acc) {
-                        continue; // "к пяти": the numeral itself would be in another case
+                    if self.toks[i].joined && !cs.contains(&Case::Acc) {
+                        continue; // "к пяти": the numeral itself would be in another case (`num_case`)
                     }
                 }
             }
@@ -1312,6 +1312,20 @@ fn cases_of(mask: u8) -> impl Iterator<Item = Case> {
     Case::ALL.into_iter().filter(move |&c| mask & bit(c) != 0)
 }
 
+/// The (plural, case) readings of a noun analysis with the animate accusative: for a noun that may be animate the accusative of the
+/// plural (and of the masculine singular) is the genitive form, so «на трёх человек» is an accusative as much as a genitive.
+fn readings_animate(a: &NounAnalysis) -> Vec<(bool, Case)> {
+    let mut v = a.readings.clone();
+    if a.paradigm.animate != Some(false) {
+        for &(pl, c) in &a.readings {
+            if c == Case::Gen && (pl || a.paradigm.gender == Gender::M) && !v.contains(&(pl, Case::Acc)) {
+                v.push((pl, Case::Acc));
+            }
+        }
+    }
+    v
+}
+
 /// What a street phrase must stand in, and where that comes from.
 #[derive(Clone, Copy, Debug)]
 struct Need {
@@ -1593,8 +1607,8 @@ impl Ctx<'_> {
             let allowed = prep.iter().fold(0u8, |m, &c| m | bit(c));
             let words: Vec<&str> = self.toks[a..=b].iter().map(|t| t.lower.as_str()).collect();
             let Some(num) = parse_numeral(&words) else { continue };
-            if num.cases & DIRECT != 0 {
-                continue; // num_noun's
+            if num.cases & DIRECT != 0 && allowed & DIRECT != 0 {
+                continue; // after a preposition that takes the accusative a direct numeral is `num_noun`'s
             }
             let Some((mods, h)) = self.phrase_from(b + 1) else { continue };
             // "из одной трёхсотой ставки": a fraction, not a counted noun
@@ -1612,13 +1626,14 @@ impl Ctx<'_> {
             }
             let tops = top(&group, best);
             let plural = quant(num.value) != crate::numerals::Quant::One;
-            let noun_cases = tops.iter().fold(0u8, |m, a| a.readings.iter().fold(m, |m, &(_, c)| m | bit(c)));
+            let noun_readings: Vec<(bool, Case)> = tops.iter().flat_map(|a| readings_animate(a)).collect();
+            let noun_cases = noun_readings.iter().fold(0u8, |m, &(_, c)| m | bit(c));
             // case agreement of the pair that the preposition accepts
             let shared = num.cases_animate & noun_cases & allowed;
             let prior = best as f32 / 100.0;
             if shared != 0 {
                 // the case agrees; the number of the noun still has to
-                if tops.iter().any(|a| a.readings.iter().any(|&(pl, c)| pl == plural && shared & bit(c) != 0)) {
+                if noun_readings.iter().any(|&(pl, c)| pl == plural && shared & bit(c) != 0) {
                     continue;
                 }
                 let mut cs = cases_of(shared);
