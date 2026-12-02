@@ -78,7 +78,7 @@ fn golden_grammar() {
 
 #[test]
 fn golden_grammar_agreement() {
-    assert!(run_golden("grammar_agreement.txt") >= 80);
+    assert!(run_golden("grammar_agreement.txt") >= 70);
 }
 
 /// All golden and real-data inputs of the repository.

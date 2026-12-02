@@ -30,20 +30,9 @@ fn the_phrase_is_fixed_at_every_threshold() {
 #[test]
 fn the_phrase_trace() {
     let r = fix_at(0.8).process(PHRASE);
-    let g: Vec<(&str, &str, &str)> = r
-        .edits
-        .iter()
-        .filter(|e| e.stage == Stage::Grammar)
-        .map(|e| (e.rule_id.as_str(), e.before.as_str(), e.after.as_str()))
-        .collect();
-    assert_eq!(
-        g,
-        [
-            ("gen_attr", "улица", "улицы"),
-            ("coord", "улица", "улицы"),
-            ("num_case", "двадцати одного", "двадцатью одним"),
-        ]
-    );
+    let g: Vec<(&str, &str, &str)> =
+        r.edits.iter().filter(|e| e.stage == Stage::Grammar).map(|e| (e.rule_id.as_str(), e.before.as_str(), e.after.as_str())).collect();
+    assert_eq!(g, [("gen_attr", "улица", "улицы"), ("coord", "улица", "улицы"), ("num_case", "двадцати одного", "двадцатью одним"),]);
     // the spans are in the core's output and rebuild the text
     let mut out = String::new();
     let mut at = 0;
@@ -67,10 +56,7 @@ fn the_phrase_in_check_mode_reports_and_changes_nothing() {
     let r = n.process(PHRASE);
     assert_eq!(r.text, PHRASE);
     let found: Vec<(&str, Option<&str>)> = r.issues.iter().map(|i| (i.rule_id, i.suggestion.as_deref())).collect();
-    assert_eq!(
-        found,
-        [("gen_attr", Some("улицы")), ("coord", Some("улицы")), ("num_case", Some("двадцатью одним"))]
-    );
+    assert_eq!(found, [("gen_attr", Some("улицы")), ("coord", Some("улицы")), ("num_case", Some("двадцатью одним"))]);
 }
 
 #[test]
@@ -97,7 +83,8 @@ fn the_abbreviation_form_gives_the_same_text() {
     let a = "Ждём его на углу ул. Пушкина и ул. Мира, дом 21, придём с двадцати одного гостем.";
     let r = fix_at(0.8).process(a);
     assert_eq!(r.text, "Ждём его на углу улицы Пушкина и улицы Мира, дом двадцать один, придём с двадцатью одним гостем.");
-    assert_eq!(r.edits.iter().filter(|e| e.stage == Stage::Core).count(), 4);
+    // the core: "ул." twice and "21"
+    assert_eq!(r.edits.iter().filter(|e| e.stage == Stage::Core).count(), 3);
 }
 
 #[test]
@@ -122,9 +109,9 @@ fn dictionary_knows_the_address_words() {
         ("проспекту", "проспект", Case::Dat),
         ("гостем", "гость", Case::Ins),
     ] {
-        let hit = analyze_noun(w).into_iter().any(|a| {
-            a.paradigm.lemma == lemma && a.paradigm.prior == 100 && a.readings.iter().any(|&(_, c)| c == case)
-        });
+        let hit = analyze_noun(w)
+            .into_iter()
+            .any(|a| a.paradigm.lemma == lemma && a.paradigm.prior == 100 && a.readings.iter().any(|&(_, c)| c == case));
         assert!(hit, "{w} must be {case:?} of {lemma}");
     }
 }
