@@ -153,3 +153,31 @@ def test_the_stages_rebuild_the_text_on_real_data():
         assert apply(r["source_text"], ortho) == r["text"], text
         seen += 1
     assert seen > 100
+
+
+PHRASE = (
+    "Конечно, ничего скучного не будет, что бы он ни говорил: пятнадцатого марта две тысячи двадцать шестого года "
+    "в восемнадцать тридцать ждём его на углу улица Пушкина и улица Мира, дом двадцать один, — придём с двадцати одного гостем и тремя тортами"
+)
+
+
+@pytest.mark.parametrize("threshold", [0.5, 0.8, 1.0])
+def test_the_forge_phrase_is_fixed_at_every_threshold(threshold):
+    """The test phrase of the Forge owner: a street after «на углу», the second street of a list, a numeral before its noun."""
+    r = normnorm.process(PHRASE, core=False, grammar="fix", grammar_threshold=threshold)
+    assert r["text"] == (
+        PHRASE.replace("улица Пушкина и улица Мира", "улицы Пушкина и улицы Мира").replace("двадцати одного гостем", "двадцатью одним гостем")
+    )
+    g = by_stage(r, "grammar")
+    assert [(e["rule_id"], e["before"], e["after"]) for e in g] == [
+        ("gen_attr", "улица", "улицы"),
+        ("coord", "улица", "улицы"),
+        ("num_case", "двадцати одного", "двадцатью одним"),
+    ]
+    assert apply(PHRASE, g) == r["text"]  # character indices of the multi-word numeral edit included
+    assert all(e["confidence"] >= threshold for e in g)
+
+
+def test_grammar_check_reports_the_phrase_without_changing_it():
+    r = normnorm.process(PHRASE, core=False, grammar="check")
+    assert r["text"] == PHRASE and r["edits"] == []

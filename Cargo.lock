@@ -16,18 +16,18 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "normnorm"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "normnorm-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "normnorm",
 ]
 
 [[package]]
 name = "normnorm-py"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "normnorm",
  "pyo3",
