@@ -1,0 +1,16 @@
+[package]
+name = "normnorm-latency"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+normnorm = { path = "../../crates/normnorm" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+# Its own workspace: the harness is not a part of the project build.
+[workspace]
