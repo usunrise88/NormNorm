@@ -48,11 +48,12 @@
 прошлого	прошлово	gen_ogo	safe
 лицевого	лицевово	gen_ogo	safe
 
-# chto: чт -> шт
+# chto: чт -> шт in «что» and some of its derivatives only; this list is closed. «Нечто» keeps [чт], and so do
+# «почта», «мечта», «чтить», «ничтожный» and every other word, so there is no general rule and no list of exceptions.
 что	што	chto	safe
+чтоб	штоб	chto	safe
 чтобы	штобы	chto	safe
 ничто	ништо	chto	safe
-нечто	нешто	chto	safe
 что-то	што-то	chto	safe
 что-нибудь	што-нибудь	chto	safe
 что-либо	што-либо	chto	safe
