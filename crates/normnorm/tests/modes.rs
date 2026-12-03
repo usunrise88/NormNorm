@@ -76,6 +76,11 @@ fn golden_grammar() {
     assert!(run_golden("grammar.txt") >= 50);
 }
 
+#[test]
+fn golden_grammar_agreement() {
+    assert!(run_golden("grammar_agreement.txt") >= 70);
+}
+
 /// All golden and real-data inputs of the repository.
 fn corpus() -> Vec<String> {
     let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));

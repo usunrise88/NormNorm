@@ -6,3 +6,8 @@ Cargo.lock.bak
 __pycache__/
 .pytest_cache/
 *.pyc
+*.so
+.venv/
+bench/work/
+bench/latency/target/
+bench/latency/Cargo.lock

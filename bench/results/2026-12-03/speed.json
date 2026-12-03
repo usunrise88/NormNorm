@@ -1,0 +1,309 @@
+{
+ "_sample": {
+  "sentences": 500,
+  "chars": 37670,
+  "every": 13
+ },
+ "latency:normnorm-main:cpu": {
+  "calls": 500,
+  "p50_ms": 0.0026,
+  "p95_ms": 0.0171,
+  "mean_ms": 0.004154,
+  "total_sec": 0.002077,
+  "chars_per_sec": 18136735.67645643,
+  "load_sec": 0.0007407,
+  "peak_rss_mb": 7.258112,
+  "passes_sec": [
+   0.002125,
+   0.0023045,
+   0.001996,
+   0.0019704,
+   0.002077
+  ]
+ },
+ "latency:ru-normalizr:cpu": {
+  "calls": 500,
+  "p50_ms": 1.4629000215791166,
+  "p95_ms": 2.010700001846999,
+  "mean_ms": 1.5234027995029464,
+  "total_sec": 0.7617013997514732,
+  "chars_per_sec": 49455.07519388951,
+  "system": "ru-normalizr",
+  "device": "cpu",
+  "load_sec": 0.31542060000356287,
+  "passes_sec": [
+   4.580869199417066,
+   0.7688375994330272,
+   0.7685373004060239,
+   0.76366999943275,
+   0.7617013997514732
+  ],
+  "peak_rss_mb": 148.529152,
+  "peak_gpu_mb": null,
+  "torch_threads": null,
+  "errors": 0
+ },
+ "latency:rutextnorm:cpu": {
+  "calls": 500,
+  "p50_ms": 0.14159997226670384,
+  "p95_ms": 0.26109995087608695,
+  "mean_ms": 0.1518587995087728,
+  "total_sec": 0.0759293997543864,
+  "chars_per_sec": 496118.7645609411,
+  "system": "rutextnorm",
+  "device": "cpu",
+  "load_sec": 0.009254699980374426,
+  "passes_sec": [
+   0.07596529950387776,
+   0.07574790006037802,
+   0.07650670007569715,
+   0.07549319916870445,
+   0.0759293997543864
+  ],
+  "peak_rss_mb": 20.852736,
+  "peak_gpu_mb": null,
+  "torch_threads": null,
+  "errors": 0
+ },
+ "latency:runorm-small:cuda": {
+  "calls": 500,
+  "p50_ms": 64.43860003491864,
+  "p95_ms": 332.6592000084929,
+  "mean_ms": 109.96984440251254,
+  "total_sec": 54.98492220125627,
+  "chars_per_sec": 685.0969046045014,
+  "system": "runorm-small",
+  "device": "cuda",
+  "load_sec": 4.870555399975274,
+  "passes_sec": [
+   54.98492220125627
+  ],
+  "peak_rss_mb": 1485.541376,
+  "peak_gpu_mb": 526.385152,
+  "torch_threads": 14,
+  "errors": 0
+ },
+ "latency:runorm-small:cpu": {
+  "calls": 500,
+  "p50_ms": 119.32359996717423,
+  "p95_ms": 546.5422000270337,
+  "mean_ms": 182.7349589987425,
+  "total_sec": 91.36747949937126,
+  "chars_per_sec": 412.2911150269744,
+  "system": "runorm-small",
+  "device": "cpu",
+  "load_sec": 4.573203800013289,
+  "passes_sec": [
+   91.36747949937126
+  ],
+  "peak_rss_mb": 1603.756032,
+  "peak_gpu_mb": null,
+  "torch_threads": 14,
+  "errors": 0
+ },
+ "latency:runorm-medium:cuda": {
+  "calls": 500,
+  "p50_ms": 78.7527000065893,
+  "p95_ms": 356.5379999927245,
+  "mean_ms": 122.84380119782872,
+  "total_sec": 61.42190059891436,
+  "chars_per_sec": 613.2991593012642,
+  "system": "runorm-medium",
+  "device": "cuda",
+  "load_sec": 5.075086599972565,
+  "passes_sec": [
+   61.42190059891436
+  ],
+  "peak_rss_mb": 2122.817536,
+  "peak_gpu_mb": 1115.684864,
+  "torch_threads": 14,
+  "errors": 0
+ },
+ "latency:runorm-medium:cpu": {
+  "calls": 500,
+  "p50_ms": 192.72829999681562,
+  "p95_ms": 916.3185000070371,
+  "mean_ms": 319.19454800046515,
+  "total_sec": 159.59727400023257,
+  "chars_per_sec": 236.0316003890211,
+  "system": "runorm-medium",
+  "device": "cpu",
+  "load_sec": 4.799268900009338,
+  "passes_sec": [
+   159.59727400023257
+  ],
+  "peak_rss_mb": 2151.849984,
+  "peak_gpu_mb": null,
+  "torch_threads": 14,
+  "errors": 0
+ },
+ "latency:runorm-big:cuda": {
+  "calls": 500,
+  "p50_ms": 154.37000000383705,
+  "p95_ms": 806.5141999977641,
+  "mean_ms": 229.2234712005593,
+  "total_sec": 114.61173560027964,
+  "chars_per_sec": 328.67489356742703,
+  "system": "runorm-big",
+  "device": "cuda",
+  "load_sec": 6.956185100018047,
+  "passes_sec": [
+   114.61173560027964
+  ],
+  "peak_rss_mb": 5579.268096,
+  "peak_gpu_mb": 3560.964096,
+  "torch_threads": 14,
+  "errors": 0
+ },
+ "latency:runorm-big:cpu": {
+  "calls": 500,
+  "p50_ms": 463.71139999246225,
+  "p95_ms": 2414.496199984569,
+  "mean_ms": 723.2268416016595,
+  "total_sec": 361.6134208008298,
+  "chars_per_sec": 104.17201860643321,
+  "system": "runorm-big",
+  "device": "cpu",
+  "load_sec": 5.869385699974373,
+  "passes_sec": [
+   361.6134208008298
+  ],
+  "peak_rss_mb": 5565.231104,
+  "peak_gpu_mb": null,
+  "torch_threads": 14,
+  "errors": 0
+ },
+ "long:normnorm-main": {
+  "chars": 300000,
+  "sec": 0.0146661,
+  "peak_rss_mb": 8.400896
+ },
+ "long:ru-normalizr": {
+  "chars": 300000,
+  "sec": 2.1261764999944717,
+  "peak_rss_mb": 91.758592,
+  "error": null
+ },
+ "long:rutextnorm": {
+  "chars": 300000,
+  "sec": 0.7421896000159904,
+  "peak_rss_mb": 29.687808,
+  "error": null
+ },
+ "cold:python": {
+  "sec": 0.04691015000571497,
+  "repeats": 10
+ },
+ "cold:normnorm-main": {
+  "sec": 0.012583750009071082,
+  "repeats": 10
+ },
+ "cold:ru-normalizr": {
+  "sec": 0.3974865000054706,
+  "repeats": 10
+ },
+ "cold:rutextnorm": {
+  "sec": 0.071561649965588,
+  "repeats": 10
+ },
+ "cold:runorm-small:cuda": {
+  "sec": 5.3891601000214,
+  "repeats": 3
+ },
+ "cold:runorm-small:cpu": {
+  "sec": 5.24790600000415,
+  "repeats": 3
+ },
+ "cold:runorm-medium:cuda": {
+  "sec": 5.675128399976529,
+  "repeats": 3
+ },
+ "cold:runorm-medium:cpu": {
+  "sec": 5.663009699957911,
+  "repeats": 3
+ },
+ "cold:runorm-big:cuda": {
+  "sec": 7.342006200051401,
+  "repeats": 3
+ },
+ "cold:runorm-big:cpu": {
+  "sec": 6.576743700017687,
+  "repeats": 3
+ },
+ "sizes": {
+  "normnorm-main": {
+   "program_bytes": 4621824
+  },
+  "ru-normalizr": {
+   "packages_bytes": 31481343,
+   "largest": [
+    [
+     "pymorphy3-dicts-ru",
+     16023150
+    ],
+    [
+     "eng-to-ipa",
+     9178523
+    ],
+    [
+     "setuptools",
+     3018308
+    ],
+    [
+     "phonenumberslite",
+     1261406
+    ],
+    [
+     "ru-normalizr",
+     995268
+    ]
+   ],
+   "packages": 10
+  },
+  "rutextnorm": {
+   "packages_bytes": 82915,
+   "largest": [
+    [
+     "rutextnorm",
+     82915
+    ]
+   ],
+   "packages": 1
+  },
+  "runorm": {
+   "packages_bytes": 4262067088,
+   "largest": [
+    [
+     "torch",
+     4105325931
+    ],
+    [
+     "transformers",
+     52813292
+    ],
+    [
+     "numpy",
+     42205925
+    ],
+    [
+     "sympy",
+     27050549
+    ],
+    [
+     "tokenizers",
+     7652515
+    ]
+   ],
+   "packages": 28
+  },
+  "runorm-small": {
+   "weights_bytes": 262782788
+  },
+  "runorm-medium": {
+   "weights_bytes": 514341080
+  },
+  "runorm-big": {
+   "weights_bytes": 1712635761
+  }
+ }
+}

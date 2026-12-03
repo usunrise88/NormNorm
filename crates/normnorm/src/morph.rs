@@ -387,6 +387,8 @@ fn guess_paradigm(lemma: &str, gender: Option<Gender>, animate: Option<bool>) ->
             let (g, prior) = match gender {
                 Some(g) => (g, if infinitive { 55 } else { 90 }),
                 None if infinitive => (Gender::F, 60),
+                // "гость" ends in "-ость" like the feminine "радость", but is masculine
+                None if MASC_SOFT.contains(&lemma) => (Gender::M, 90),
                 None if strong_f => (Gender::F, 95),
                 None if m_like => (Gender::M, 90),
                 None if f_like => (Gender::F, 80),
@@ -742,12 +744,11 @@ pub struct NounAnalysis {
     pub readings: Vec<(bool, Case)>,
 }
 
-/// Candidate analyses of a lowercase noun surface form, best prior first. Dictionary words return only
-/// their dictionary analyses.
-pub fn analyze_noun(w: &str) -> Vec<NounAnalysis> {
+/// The dictionary analyses of a lowercase noun surface form (empty if the word is not in the dictionary): cheap, no guessing.
+pub fn analyze_noun_dict(w: &str) -> Vec<NounAnalysis> {
     let d = dict();
+    let mut out = Vec::new();
     if let Some(lemmas) = d.by_form.get(w) {
-        let mut out = Vec::new();
         for l in lemmas {
             let p = &d.by_lemma[l];
             let mut r = p.readings(w);
@@ -760,10 +761,18 @@ pub fn analyze_noun(w: &str) -> Vec<NounAnalysis> {
                 out.push(NounAnalysis { paradigm: p.clone(), readings: r });
             }
         }
-        if !out.is_empty() {
-            return out;
-        }
     }
+    out
+}
+
+/// Candidate analyses of a lowercase noun surface form, best prior first. Dictionary words return only
+/// their dictionary analyses.
+pub fn analyze_noun(w: &str) -> Vec<NounAnalysis> {
+    let out = analyze_noun_dict(w);
+    if !out.is_empty() {
+        return out;
+    }
+    let d = dict();
     let n = w.chars().count();
     if n < 3 || !w.chars().all(crate::text::is_cyr) {
         return Vec::new();

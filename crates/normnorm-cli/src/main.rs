@@ -25,6 +25,7 @@ OPTIONS:
         --omit-one-thousand read 1753 as \"тысяча семьсот ...\" instead of \"одна тысяча ...\"
         --no-unitless-money do not read \"в размере 16286,82\" as rubles and kopecks
         --strict-dates      leave non-existent dates (31.11.2026) untouched
+        --no-core           skip the core (numbers, dates, abbreviations, ё): only the stages below run
         --no-yo             do not restore \"ё\"
         --no-acronyms       do not expand acronyms (ТЭЦ, СГК, ...)
         --no-phone-pauses   no commas between groups of digits in phone numbers
@@ -33,11 +34,10 @@ OPTIONS:
         --keep-versions     leave \"версия 2.14.3\" as written (default: \"два точка четырнадцать точка три\")
         --street-numerals-nom  read \"пл. 40 лет Октября\" as \"сорок лет\" (default: genitive, \"сорока лет\")
 
-STAGES (run after the core, grammar first):
+STAGES (run after the core, in this order: agreement, grammar, orthoepy):
         --agreement MODE    off | check | fix: case and gender endings over the OpenCorpora dictionary (default off)
         --agreement-rules LIST  phrases,numerals,verbs,pronouns,predicates,relative (default: all)
         --speaker GENDER    female | male: the voice speaking the text, for \"я поняла\" / \"рад помочь\" (with --agreement)
-        --no-core           skip number and abbreviation normalization: only the stages run
         --skip-markup       leave <tags> (SSML) and {placeholders} exactly as written
         --grammar MODE      off | check | fix: case and ending agreement (default off);
                             check reports findings with --explain, fix applies the confident ones
@@ -111,6 +111,7 @@ fn parse_args() -> Result<Args, String> {
             "--omit-one-thousand" => a.opts.omit_one_thousand = true,
             "--no-unitless-money" => a.opts.unitless_money = false,
             "--strict-dates" => a.opts.strict_dates = true,
+            "--no-core" => a.opts.core = false,
             "--no-yo" => a.opts.restore_yo = false,
             "--no-acronyms" => a.opts.expand_acronyms = false,
             "--no-phone-pauses" => a.opts.phone_pauses = false,
@@ -120,7 +121,6 @@ fn parse_args() -> Result<Args, String> {
             "--agreement" => a.opts.agreement = it.next().ok_or("--agreement needs off, check or fix")?.parse()?,
             "--agreement-rules" => a.opts.agreement_rules = it.next().ok_or("--agreement-rules needs a list")?.parse()?,
             "--speaker" => a.opts.speaker = Some(it.next().ok_or("--speaker needs female or male")?.parse()?),
-            "--no-core" => a.opts.core = false,
             "--skip-markup" => a.opts.skip_markup = true,
             "--grammar" => a.opts.grammar = it.next().ok_or("--grammar needs off, check or fix")?.parse()?,
             "--orthoepy" => a.opts.orthoepy = it.next().ok_or("--orthoepy needs off, safe or full")?.parse()?,

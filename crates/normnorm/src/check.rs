@@ -4,7 +4,14 @@
 //! * `num_noun`  — numeral–noun government: "пять услуги" -> "пять услуг", "две документа" -> "два документа";
 //! * `prep_case` — preposition–case government: "к новой услуга" -> "к новой услуге";
 //! * `adj_noun`  — adjective–noun agreement: "новый задолженность" (gender, number, case);
-//! * `pron_verb` — pronoun–verb person/number/gender: "мы пошёл" -> "мы пошли".
+//! * `pron_verb` — pronoun–verb person/number/gender: "мы пошёл" -> "мы пошли";
+//! * `gen_attr`  — a street after a noun of place that governs a genitive attribute: "на углу улица Пушкина" -> "на углу улицы Пушкина";
+//! * `coord`     — the next street of a list takes the case of the first: "около улицы Мира и проспект Победы" -> "…и проспекта Победы";
+//! * `num_case`  — a numeral agrees with its noun in an oblique case: "с двадцати одного гостем" -> "с двадцатью одним гостем",
+//!   and the noun with the numeral: "к пяти гостей" -> "к пяти гостям".
+//!
+//! `prep_case` also knows that a street after a preposition is an address ("на улица Пушкина" -> "на улице Пушкина"; with a
+//! verb of motion before it, "доставим на улица Пушкина" -> "на улицу Пушкина") and that a person after "с" is in the instrumental.
 //!
 //! Morphology is rule-based (see `morph`), so a rule speaks only about words it understands, and
 //! a finding is fixed only when it has a single suggestion above the confidence threshold.
@@ -12,7 +19,9 @@
 use std::ops::Range;
 
 use crate::grammar::{Case, Gender};
-use crate::morph::{AdjReading, NounAnalysis, Slot, adj_form, analyze_adj, analyze_noun, match_case};
+use crate::lexicon::default_lexicon;
+use crate::morph::{AdjReading, NounAnalysis, Slot, adj_form, analyze_adj, analyze_noun, analyze_noun_dict, match_case};
+use crate::numerals::quant;
 use crate::pipeline::{Stage, StageEdit};
 use crate::text::{is_cyr, is_cyr_upper, read_cyr_word};
 
@@ -522,9 +531,14 @@ const PREPS: &[(&str, &str)] = &[
     ("из", "g"),
     ("от", "g"),
     ("у", "g"),
+    ("около", "g"),
+    ("после", "g"),
     ("кроме", "g"),
     ("против", "g"),
+    ("вокруг", "g"),
     ("среди", "g"),
+    ("мимо", "g"),
+    ("возле", "g"),
     ("вместо", "g"),
     ("ради", "g"),
     ("из-за", "g"),
@@ -557,6 +571,10 @@ const PREPS: &[(&str, &str)] = &[
     ("передо", "i"),
     ("между", "ig"),
 ];
+
+/// Adverbs as often as prepositions in running prose ("после мать прислала" is "later the mother sent"): the rule for a
+/// noun phrase after a preposition skips them, the rules for streets and numerals, which know what follows, do not.
+const OFTEN_ADVERBS: &[&str] = &["около", "после", "вокруг", "мимо", "возле"];
 
 fn prep_cases(w: &str) -> Option<Vec<Case>> {
     PREPS.iter().find(|(p, _)| *p == w).map(|(_, c)| c.chars().filter_map(Case::from_char).collect())
@@ -827,6 +845,78 @@ const LABEL_HEADS: &[&str] = &[
     "пин",
 ];
 
+/// Street-like nouns: with a Capitalized name after them they are an element of an address ("улица Пушкина").
+const STREET_TYPES: &[&str] =
+    &["улица", "проспект", "переулок", "площадь", "бульвар", "набережная", "проезд", "тупик", "аллея", "магистраль", "тракт", "микрорайон"];
+
+/// Nouns of place that govern a genitive attribute: "на углу улицы Пушкина", "на пересечении проспекта Мира и улицы Ленина".
+const PLACE_HEADS: &[&str] = &["угол", "перекрёсток", "пересечение"];
+
+/// Nouns of position that take a genitive attribute too ("в конце улицы Мира"), but also stand in a fronted phrase
+/// with the thing that is there as the subject ("В центре площадь Ленина, а на окраине парк"): those are left alone
+/// when the prepositional phrase opens the clause.
+const PLACE_POSITIONAL: &[&str] = &["конец", "начало", "середина", "центр", "край", "окраина"];
+
+/// Beginnings of verbs and nouns of motion and delivery: after them "в" and "на" ask for the accusative
+/// ("доставим на улицу Пушкина"), otherwise for the prepositional ("находится на улице Пушкина").
+const MOTION: &[&str] = &[
+    "достав",
+    "привез",
+    "привоз",
+    "отвез",
+    "отвоз",
+    "подвез",
+    "отправ",
+    "приед",
+    "приезж",
+    "приех",
+    "подъед",
+    "подъезж",
+    "подъех",
+    "поед",
+    "поех",
+    "переед",
+    "переех",
+    "прибуд",
+    "прибыть",
+    "пойд",
+    "пойти",
+    "приду",
+    "придём",
+    "придем",
+    "придёт",
+    "придет",
+    "прийти",
+    "придите",
+    "приход",
+    "идём",
+    "идем",
+    "идёт",
+    "идет",
+    "идут",
+    "иду",
+    "идите",
+    "зайд",
+    "зайти",
+    "заход",
+    "сверн",
+    "поверн",
+    "направ",
+    "вернём",
+    "вернем",
+    "вернуться",
+    "вызов",
+    "вызвать",
+    "едем",
+    "едет",
+    "едут",
+    "еду",
+    "едете",
+    "ехать",
+    "подойд",
+    "подойти",
+];
+
 fn tokenize(text: &str, frozen: &[Range<usize>]) -> Vec<Tok> {
     let mut toks: Vec<Tok> = Vec::new();
     let mut i = 0;
@@ -1021,8 +1111,8 @@ impl Ctx<'_> {
                     continue;
                 }
                 if let Some(cs) = prep_cases(&p.lower) {
-                    if p.joined && !cs.contains(&Case::Acc) {
-                        continue; // "к пяти": the numeral itself would be in another case
+                    if self.toks[i].joined && !cs.contains(&Case::Acc) {
+                        continue; // "к пяти": the numeral itself would be in another case (`num_case`)
                     }
                 }
             }
@@ -1153,6 +1243,9 @@ impl Ctx<'_> {
                 continue;
             }
             let Some(cases) = prep_cases(&self.toks[i].lower) else { continue };
+            if OFTEN_ADVERBS.contains(&self.toks[i].lower.as_str()) {
+                continue;
+            }
             // "того ради", "чего для": a postposition governs the word before it
             if i > 0
                 && self.toks[i].joined
@@ -1163,6 +1256,10 @@ impl Ctx<'_> {
             // a compound preposition or a numeral right after: not ours
             let Some((mods, h)) = self.phrase_from(i + 1) else { continue };
             if self.toks[i + 1..=h].iter().any(|t| is_number_word(&t.lower) || is_ordinal_word(&t.lower)) {
+                continue;
+            }
+            // a street with its name is read as an address: `street_phrases`
+            if mods.is_empty() && self.street_at(h).is_some() {
                 continue;
             }
             let locative = matches!(self.toks[i].lower.as_str(), "в" | "во" | "на");
@@ -1208,6 +1305,15 @@ impl Ctx<'_> {
             if ok {
                 continue;
             }
+            // "с гость": with a person the instrumental ("с гостем"), not "from a guest"
+            let cases = if matches!(self.toks[i].lower.as_str(), "с" | "со")
+                && !head_is_adj
+                && top(&group, best).iter().all(|a| a.paradigm.animate == Some(true))
+            {
+                vec![Case::Ins]
+            } else {
+                cases
+            };
             let mut cands: Vec<Vec<(usize, String)>> = Vec::new();
             let mut conf = 1.0f32;
             if head_is_adj && group.iter().all(|a| a.paradigm.prior < 75) {
@@ -1360,6 +1466,408 @@ impl Ctx<'_> {
                 let msg = format!("«{}» does not agree with «{}» in person or number", self.word(i + 1), self.word(i));
                 self.push(i + 1, i + 1, "pron_verb", msg, cands, 0.6);
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- agreement above a word pair
+
+#[inline]
+fn bit(c: Case) -> u8 {
+    1 << c.idx()
+}
+
+const DIRECT: u8 = (1 << Case::Nom as u8) | (1 << Case::Acc as u8);
+
+fn cases_of(mask: u8) -> impl Iterator<Item = Case> {
+    Case::ALL.into_iter().filter(move |&c| mask & bit(c) != 0)
+}
+
+/// The (plural, case) readings of a noun analysis with the animate accusative: for a noun that may be animate the accusative of the
+/// plural (and of the masculine singular) is the genitive form, so «на трёх человек» is an accusative as much as a genitive.
+fn readings_animate(a: &NounAnalysis) -> Vec<(bool, Case)> {
+    let mut v = a.readings.clone();
+    if a.paradigm.animate != Some(false) {
+        for &(pl, c) in &a.readings {
+            if c == Case::Gen && (pl || a.paradigm.gender == Gender::M) && !v.contains(&(pl, Case::Acc)) {
+                v.push((pl, Case::Acc));
+            }
+        }
+    }
+    v
+}
+
+/// What a street phrase must stand in, and where that comes from.
+#[derive(Clone, Copy, Debug)]
+struct Need {
+    /// The case to put the street in.
+    case: Case,
+    /// Cases (bit per `Case::idx`) that are already right: the street is left alone if it can be one of them.
+    allowed: u8,
+    conf: f32,
+    rule: &'static str,
+}
+
+/// A cardinal numeral word: which number it spells and in which cases and genders it can stand.
+struct NumWord {
+    value: u64,
+    /// 3 hundreds, 2 tens and teens, 1 units: a numeral phrase goes down by rank.
+    rank: u8,
+    cases: u8,
+}
+
+fn num_table() -> &'static std::collections::HashMap<String, NumWord> {
+    static T: std::sync::OnceLock<std::collections::HashMap<String, NumWord>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let mut t: std::collections::HashMap<String, NumWord> = Default::default();
+        let values = (1..=19u64).chain((20..=90).step_by(10)).chain((100..=900).step_by(100));
+        let mut buf = String::new();
+        for v in values {
+            let rank = if v >= 100 {
+                3
+            } else if v >= 10 {
+                2
+            } else {
+                1
+            };
+            for case in Case::ALL {
+                for g in [Gender::M, Gender::F, Gender::N] {
+                    buf.clear();
+                    crate::numerals::cardinal(&mut buf, v, case, g, false);
+                    let e = t.entry(buf.clone()).or_insert(NumWord { value: v, rank, cases: 0 });
+                    debug_assert_eq!(e.value, v, "{buf} is two numbers");
+                    e.cases |= bit(case);
+                }
+            }
+        }
+        t
+    })
+}
+
+/// 3, 6, 9, 12 for "тысяча…", "миллион…", "миллиард…", "триллион…" in any form.
+fn scale_exp(w: &str) -> Option<u32> {
+    if matches!(w, "тысяча" | "тысячи" | "тысяче" | "тысячу" | "тысячей" | "тысяч" | "тысячам" | "тысячами" | "тысячах")
+    {
+        return Some(3);
+    }
+    for (stem, exp) in [("миллион", 6), ("миллиард", 9), ("триллион", 12)] {
+        if let Some(e) = w.strip_prefix(stem) {
+            if ["", "а", "у", "ом", "е", "ы", "ов", "ам", "ами", "ах"].contains(&e) {
+                return Some(exp);
+            }
+        }
+    }
+    None
+}
+
+/// A cardinal numeral phrase read back into a number.
+struct Numeral {
+    value: u64,
+    /// Cases the whole phrase can stand in (accusative = the inanimate form).
+    cases: u8,
+    /// Same, plus the accusative of an animate noun ("двух гостей", "двадцать одного гостя").
+    cases_animate: u8,
+    /// "тысяча двести" without "одна" before the thousand.
+    omit_one_thousand: bool,
+}
+
+fn parse_numeral(words: &[&str]) -> Option<Numeral> {
+    let t = num_table();
+    let (mut total, mut group) = (0u64, 0u64);
+    let mut cases = 0b11_1111u8;
+    let (mut rank, mut teen) = (4u8, false);
+    let mut omit = false;
+    let mut last: Option<(&NumWord, &str)> = None;
+    for w in words {
+        if let Some(exp) = scale_exp(w) {
+            if group == 0 {
+                omit = true;
+                group = 1;
+            }
+            total += group * 10u64.pow(exp);
+            group = 0;
+            (rank, teen, last) = (4, false, None);
+            continue;
+        }
+        let nw = t.get(*w)?;
+        if nw.rank >= rank || (teen && nw.rank == 1) {
+            return None;
+        }
+        (rank, teen) = (nw.rank, nw.rank == 2 && nw.value < 20);
+        group += nw.value;
+        cases &= nw.cases;
+        last = Some((nw, w));
+    }
+    let (lw, lword) = last?; // a phrase that ends in a scale word has its noun in the genitive: not ours
+    let mut animate = cases;
+    // the last word of an animate accusative has the genitive form
+    if matches!(lword, "одного" | "двух" | "трёх" | "четырёх") && lw.cases & bit(Case::Gen) != 0 {
+        animate |= bit(Case::Acc);
+    }
+    Some(Numeral { value: total + group, cases, cases_animate: animate, omit_one_thousand: omit })
+}
+
+impl Ctx<'_> {
+    /// The dictionary analysis of token `i` when its lemma is one of `lemmas` (guessed analyses do not count).
+    fn dict_lemma(&self, i: usize, lemmas: &[&str]) -> Option<NounAnalysis> {
+        let t = self.toks.get(i)?;
+        if t.frozen {
+            return None;
+        }
+        analyze_noun_dict(&t.lower).into_iter().find(|a| lemmas.contains(&a.paradigm.lemma.as_str()))
+    }
+
+    /// A street type with its name right after it ("улица Пушкина"): the analysis of the street word and the index of the name.
+    fn street_at(&self, k: usize) -> Option<(NounAnalysis, usize)> {
+        let t = self.toks.get(k)?;
+        if t.cap && !t.sent_start {
+            return None;
+        }
+        let a = self.dict_lemma(k, STREET_TYPES)?;
+        let n = self.toks.get(k + 1)?;
+        if !(n.joined && n.cap && !n.frozen) {
+            return None;
+        }
+        // "улица Мира была пуста": the street is a subject
+        if self.toks.get(k + 2).is_some_and(|v| v.joined && past_form(&v.lower).is_some()) {
+            return None;
+        }
+        Some((a, k + 1))
+    }
+
+    /// Token `i` begins a clause: the start of the text or of a sentence, or right after a comma, a dash, a colon, a bracket.
+    fn clause_start(&self, i: usize) -> bool {
+        self.toks[i].sent_start || self.text[..self.toks[i].s].trim_end().ends_with([',', ';', ':', '—', '–', '(', '«', '"'])
+    }
+
+    /// The prepositional phrase that ends in the noun at `h` ("в самом конце") opens its clause.
+    fn fronted(&self, h: usize) -> bool {
+        let mut j = h;
+        // the preposition is at most two modifiers before the noun
+        for back in 1..=3 {
+            if h < back || !self.toks[h - back + 1].joined {
+                break;
+            }
+            if prep_cases(&self.toks[h - back].lower).is_some() {
+                j = h - back;
+                break;
+            }
+        }
+        self.clause_start(j)
+    }
+
+    /// A word of motion or delivery earlier in the same clause, before token `k` (the preposition).
+    fn motion_before(&self, k: usize) -> bool {
+        let mut i = k;
+        for _ in 0..5 {
+            if i == 0 {
+                return false;
+            }
+            let between = &self.text[self.toks[i - 1].e..self.toks[i].s];
+            if between.contains([',', ';', ':', '.', '!', '?', '—', '–', '(']) {
+                return false;
+            }
+            i -= 1;
+            if MOTION.iter().any(|m| self.toks[i].lower.starts_with(m)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The case the street phrase at `k` must stand in, from what governs it: a noun of place ("на углу …" → genitive),
+    /// a preposition, or the street before it in a list.
+    fn street_need(&self, k: usize) -> Option<Need> {
+        if k == 0 || !self.toks[k].joined {
+            return None;
+        }
+        let p = &self.toks[k - 1];
+        if p.frozen {
+            return None;
+        }
+        if self.dict_lemma(k - 1, PLACE_HEADS).is_some() || (self.dict_lemma(k - 1, PLACE_POSITIONAL).is_some() && !self.fronted(k - 1)) {
+            return Some(Need { case: Case::Gen, allowed: bit(Case::Gen), conf: 1.0, rule: "gen_attr" });
+        }
+        if let Some(cs) = prep_cases(&p.lower) {
+            let mut allowed = cs.iter().fold(0, |m, &c| m | bit(c));
+            if p.lower == "по" {
+                allowed = bit(Case::Dat); // "по улице"; the accusative of "по пояс" is not an address
+            }
+            if let [only] = cs[..] {
+                return Some(Need { case: only, allowed, conf: 1.0, rule: "prep_case" });
+            }
+            // several cases: an address is read as the core reads "ул." (preps.tsv), with a verb of motion "в"/"на" ask for the accusative
+            let addr = default_lexicon().preps.get(p.lower.as_str())?.addr;
+            if !cs.contains(&addr) {
+                return None;
+            }
+            let motion = addr == Case::Prep && cs.contains(&Case::Acc) && self.motion_before(k - 1);
+            return Some(Need { case: if motion { Case::Acc } else { addr }, allowed, conf: 0.9, rule: "prep_case" });
+        }
+        // "улицы Пушкина и улица Мира": the second street takes the case of the first
+        if matches!(p.lower.as_str(), "и" | "или") && p.joined && k >= 3 {
+            let (first, name) = (k - 3, k - 2);
+            if self.street_at(first).is_some_and(|(_, n)| n == name) {
+                let need = self.street_need(first)?;
+                return Some(Need { case: need.case, allowed: bit(need.case), conf: need.conf, rule: "coord" });
+            }
+        }
+        None
+    }
+
+    /// Streets that stand in the nominative where a governor asks for another case.
+    fn street_phrases(&mut self) {
+        for k in 0..self.toks.len() {
+            let Some((a, name)) = self.street_at(k) else { continue };
+            let Some(need) = self.street_need(k) else { continue };
+            // only the plain nominative (or the accusative of a masculine) is wrong everywhere; other forms may be right
+            let direct = a.readings.iter().all(|&(_, c)| c.is_direct());
+            let fits = a.readings.iter().any(|&(_, c)| need.allowed & bit(c) != 0);
+            if !direct || fits {
+                continue;
+            }
+            let plural = a.readings.iter().all(|r| r.0);
+            let p = &a.paradigm;
+            let form = if need.case == Case::Acc { p.acc(plural, false) } else { p.form(plural, need.case) }.to_string();
+            let mut repl = vec![(k, form)];
+            // a name that is an adjective in the nominative agrees too: "улица Красная" -> "улицы Красной"
+            let slot = Slot::of(p.gender, plural);
+            let mut forms: Vec<String> = analyze_adj(&self.toks[name].lower)
+                .iter()
+                .filter(|r| r.slot == slot && r.case == Case::Nom)
+                .map(|r| adj_form(r.kind, &r.stem, slot, need.case, false))
+                .collect();
+            let mut uniq: Vec<String> = Vec::new();
+            for f in forms.drain(..) {
+                if !uniq.contains(&f) {
+                    uniq.push(f);
+                }
+            }
+            let mut last = k;
+            if let [f] = &uniq[..] {
+                repl.push((name, f.clone()));
+                last = name;
+            }
+            let msg = format!("«{}» must be in {} here", self.word(k), case_names(&[need.case]));
+            self.push(k, last, need.rule, msg, vec![repl], need.conf);
+        }
+    }
+
+    /// Numeral and noun in an oblique case after a preposition: "с двадцати одного гостем", "к пяти гостей".
+    fn num_case(&mut self) {
+        let table = num_table();
+        let n = self.toks.len();
+        let mut i = 0;
+        while i < n {
+            let is_num = |t: &Tok| !t.frozen && (table.contains_key(t.lower.as_str()) || scale_exp(&t.lower).is_some());
+            if !is_num(&self.toks[i]) || (i > 0 && self.toks[i].joined && is_num(&self.toks[i - 1])) {
+                i += 1;
+                continue;
+            }
+            let a = i;
+            let mut b = i;
+            while b + 1 < n && self.toks[b + 1].joined && is_num(&self.toks[b + 1]) {
+                b += 1;
+            }
+            i = b + 1;
+            // the preposition right before ("по пять" is something else)
+            if a == 0 || !self.toks[a].joined || self.toks[a - 1].lower == "по" {
+                continue;
+            }
+            let Some(prep) = prep_cases(&self.toks[a - 1].lower) else { continue };
+            let allowed = prep.iter().fold(0u8, |m, &c| m | bit(c));
+            let words: Vec<&str> = self.toks[a..=b].iter().map(|t| t.lower.as_str()).collect();
+            let Some(num) = parse_numeral(&words) else { continue };
+            if num.cases & DIRECT != 0 && allowed & DIRECT != 0 {
+                continue; // after a preposition that takes the accusative a direct numeral is `num_noun`'s
+            }
+            let Some((mods, h)) = self.phrase_from(b + 1) else { continue };
+            // "из одной трёхсотой ставки": a fraction, not a counted noun
+            if !mods.is_empty()
+                || LABEL_HEADS.contains(&self.toks[h].lower.as_str())
+                || SYMBOL_WORDS.contains(&self.toks[h].lower.as_str())
+                || is_ordinal_word(&self.toks[h].lower)
+                || distinct_adj(&self.toks[h].lower)
+            {
+                continue;
+            }
+            let (group, best) = noun_group(&self.toks[h].lower);
+            if group.is_empty() || best < 90 {
+                continue;
+            }
+            let tops = top(&group, best);
+            let plural = quant(num.value) != crate::numerals::Quant::One;
+            let noun_readings: Vec<(bool, Case)> = tops.iter().flat_map(|a| readings_animate(a)).collect();
+            let noun_cases = noun_readings.iter().fold(0u8, |m, &(_, c)| m | bit(c));
+            // case agreement of the pair that the preposition accepts
+            let shared = num.cases_animate & noun_cases & allowed;
+            let prior = best as f32 / 100.0;
+            if shared != 0 {
+                // the case agrees; the number of the noun still has to
+                if noun_readings.iter().any(|&(pl, c)| pl == plural && shared & bit(c) != 0) {
+                    continue;
+                }
+                let mut cs = cases_of(shared);
+                let (Some(c), None) = (cs.next(), cs.next()) else { continue };
+                let cands: Vec<Vec<(usize, String)>> = tops.iter().map(|x| vec![(h, x.paradigm.form(plural, c).to_string())]).collect();
+                let msg = format!("«{}» is {} after «{}»", self.word(h), if plural { "plural" } else { "singular" }, self.word(b));
+                self.push(h, h, "num_case", msg, cands, 0.9 * prior);
+                continue;
+            }
+            let np = num.cases & allowed;
+            let qp = noun_cases & allowed;
+            let genders: Vec<Gender> = {
+                let mut v: Vec<Gender> = Vec::new();
+                for x in &tops {
+                    if !v.contains(&x.paradigm.gender) {
+                        v.push(x.paradigm.gender);
+                    }
+                }
+                v
+            };
+            if qp == 0 && np != 0 {
+                // the noun is wrong: it takes the case of the numeral
+                let mut cs = cases_of(np);
+                let (Some(c), None) = (cs.next(), cs.next()) else { continue };
+                if c == Case::Acc {
+                    continue;
+                }
+                let cands: Vec<Vec<(usize, String)>> = tops.iter().map(|x| vec![(h, x.paradigm.form(plural, c).to_string())]).collect();
+                let msg = format!("«{}» does not agree with the numeral «{}» in case", self.word(h), self.word(b));
+                self.push(h, h, "num_case", msg, cands, prior);
+                continue;
+            }
+            if qp == 0 {
+                continue;
+            }
+            // the noun is right: the numeral takes its case
+            let mut cs = cases_of(qp);
+            let (Some(c), None) = (cs.next(), cs.next()) else { continue };
+            let [g] = genders[..] else { continue };
+            if c == Case::Acc {
+                continue;
+            }
+            let mut spoken = String::new();
+            crate::numerals::cardinal(&mut spoken, num.value, c, g, num.omit_one_thousand);
+            let spoken = match_case(self.word(a), &spoken);
+            let original = self.phrase(a, b, &[]);
+            if spoken == original {
+                continue;
+            }
+            // "с" and a person: the instrumental ("с гостем") is the sure reading; between two possible cases the noun decides
+            let comitative = matches!(self.toks[a - 1].lower.as_str(), "с" | "со")
+                && c == Case::Ins
+                && tops.iter().all(|x| x.paradigm.animate == Some(true));
+            let conf = if np == 0 || comitative { prior } else { 0.9 * prior };
+            let msg = format!("the numeral «{original}» does not agree with «{}» in case", self.word(h));
+            self.issues.push(Issue {
+                span: self.toks[a].s..self.toks[b].e,
+                rule_id: "num_case",
+                message: msg,
+                suggestion: Some(spoken.clone()),
+                candidates: vec![spoken],
+                confidence: conf,
+            });
         }
     }
 }
@@ -1593,6 +2101,8 @@ pub(crate) fn run(text: &str, mode: GrammarMode, threshold: f32, frozen: &[Range
     cx.prep_case();
     cx.adj_noun();
     cx.pron_verb();
+    cx.street_phrases();
+    cx.num_case();
     let mut issues = cx.issues;
     issues.sort_by_key(|i| (i.span.start, i.span.end));
     // one finding per place: keep the first (num_noun / prep_case before adj_noun)

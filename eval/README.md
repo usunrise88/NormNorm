@@ -41,7 +41,7 @@ Two of their references are deliberately not followed: "на 3 день" is read
 |---|---:|---:|
 | ru-normalizr modern (60) | 38 | 48 |
 | ru-normalizr phones (26) | 12 | 14 |
-| ru-normalizr regressions (1163) | 545 | 709 |
+| ru-normalizr regressions (1163) | 545 | 710 |
 | damga (210) | 175 | 173 |
 
 For comparison, ru-normalizr 1.3.0 itself scored 140 (loose) on damga; on its own sets it is the reference by construction.

@@ -14,6 +14,9 @@ use crate::text::*;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
+    /// Run the core (numbers, dates, money, addresses, abbreviations, acronyms, ё). Off: the core leaves the text
+    /// alone, so that the grammar and orthoepy stages can run on their own. On by default.
+    pub core: bool,
     /// Read 1000..1999 as "тысяча ..." instead of "одна тысяча ...".
     pub omit_one_thousand: bool,
     /// Read a bare decimal with two fraction digits after money-context words
@@ -39,8 +42,6 @@ pub struct Options {
     /// Leave tags (`<break time="1s"/>`) and placeholders (`{name}`) exactly as written, whatever the stages would make of
     /// the numbers and words inside them. Off by default.
     pub skip_markup: bool,
-    /// The core normalization of numbers, dates, abbreviations and the rest. On by default; off: only the stages below run.
-    pub core: bool,
     /// Case and gender agreement, a stage of its own over a morphological dictionary. Off by default.
     pub agreement: crate::agreement::AgreementMode,
     /// Which checks of the agreement stage run (all by default).
@@ -58,6 +59,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
+            core: true,
             omit_one_thousand: false,
             unitless_money: true,
             strict_dates: false,
@@ -68,7 +70,6 @@ impl Default for Options {
             street_numerals_genitive: true,
             read_versions: true,
             skip_markup: false,
-            core: true,
             agreement: crate::agreement::AgreementMode::Off,
             agreement_rules: crate::agreement::AgreementRules::ALL,
             speaker: None,
@@ -547,14 +548,22 @@ impl<'t> Engine<'t> {
         }
         let need_after = char_at(self.text, e).is_some_and(|c| c.is_alphanumeric());
         let starts_vt = self.tmp.starts_with("втор") || self.tmp.starts_with("Втор");
+        // the output from here up to `s` repeats the input from `verbatim_in` on
+        let (verbatim_out, verbatim_in) = (self.out.buf.len(), self.out.copied);
         let w = self.out.begin(s);
         // "в 2-й день" -> "во второй день", "с 2-го" -> "со второго", "к 2-му" -> "ко второму"
+        // The spaces this edit puts around its words belong to it, and so does a preposition it changes: the edit is
+        // then the whole difference between input and output.
+        let (mut src_from, mut o0) = (s, w.len());
         if starts_vt {
             let t = w.trim_end_matches(' ').len();
             if t < w.len() {
                 let word_start =
                     w[..t].rfind(|c: char| !c.is_alphabetic()).map_or(0, |k| k + w[k..].chars().next().map_or(1, char::len_utf8));
-                if matches!(&w[word_start..t], "в" | "В" | "с" | "С" | "к" | "К") {
+                // only a preposition no earlier edit has written
+                if word_start >= verbatim_out && matches!(&w[word_start..t], "в" | "В" | "с" | "С" | "к" | "К") {
+                    src_from = verbatim_in + (word_start - verbatim_out);
+                    o0 = word_start;
                     w.insert(t, 'о');
                 }
             }
@@ -562,15 +571,14 @@ impl<'t> Engine<'t> {
         if w.chars().next_back().is_some_and(|c| c.is_alphanumeric()) && self.tmp.chars().next().is_some_and(|c| c.is_alphanumeric()) {
             w.push(' ');
         }
-        let o0 = w.len();
         w.push_str(&self.tmp);
-        let o1 = w.len();
         if need_after {
             w.push(' ');
         }
+        let o1 = w.len();
         self.out.end(e);
         if let Some(v) = &mut self.edits {
-            v.push(Edit { src: s..e, out: o0..o1, rule, uncertain });
+            v.push(Edit { src: src_from..e, out: o0..o1, rule, uncertain });
         }
     }
 
