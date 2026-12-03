@@ -1,102 +1,74 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="578" viewBox="0 0 880 578" role="img" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
-<title>NormNorm и другие нормализаторы на тесте Google</title>
-<desc>NormNorm: значение 94,0 %, форма 83,1 %, предложения 77,6 %, 2 мкс; rutextnorm: значение 92,8 %, форма 79,6 %, предложения 80,6 %, 0,14 мс; ru-normalizr: значение 90,0 %, форма 79,7 %, предложения 75,1 %, 1,5 мс; RUNorm small: значение 67,5 %, форма 57,4 %, предложения 66,6 %, 119 мс; RUNorm medium: значение 65,0 %, форма 57,3 %, предложения 68,4 %, 193 мс; RUNorm big: значение 62,8 %, форма 55,1 %, предложения 67,0 %, 464 мс</desc>
-<rect width="880" height="578" fill="#0d1117"/>
-<text x="16.0" y="28.0" fill="#e6edf3" font-size="18" font-weight="600" text-anchor="start">NormNorm и другие нормализаторы на тесте Google</text>
-<text x="16.0" y="49.0" fill="#9198a1" font-size="12.5" font-weight="400" text-anchor="start">Русская часть данных Sproat &amp; Jaitly, 6 811 предложений. Замеры 2026-12-03, сделаны автором NormNorm.</text>
-<text x="16.0" y="86.0" fill="#e6edf3" font-size="14" font-weight="600" text-anchor="start">Числа: названо верное значение</text>
-<text x="16.0" y="104.0" fill="#9198a1" font-size="12" font-weight="400" text-anchor="start">% числовых токенов, больше — лучше</text>
-<path stroke="#484f58" stroke-width="1" d="M127.5 120V276"/>
-<text x="120.0" y="137.5" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="end">NormNorm</text>
-<path fill="#338ced" d="M128.0 126.0h225.5q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-225.5z"/>
-<text x="364.5" y="137.5" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="start">94,0 %</text>
-<text x="120.0" y="163.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">rutextnorm</text>
-<path fill="#656d77" d="M128.0 152.0h222.3q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-222.3z"/>
-<text x="361.3" y="163.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">92,8 %</text>
-<text x="120.0" y="189.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">ru-normalizr</text>
-<path fill="#656d77" d="M128.0 178.0h215.6q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-215.6z"/>
-<text x="354.6" y="189.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">90,0 %</text>
-<text x="120.0" y="215.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm small</text>
-<path fill="#656d77" d="M128.0 204.0h160.7q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-160.7z"/>
-<text x="299.7" y="215.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">67,5 %</text>
-<text x="120.0" y="241.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm medium</text>
-<path fill="#656d77" d="M128.0 230.0h154.7q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-154.7z"/>
-<text x="293.7" y="241.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">65,0 %</text>
-<text x="120.0" y="267.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm big</text>
-<path fill="#656d77" d="M128.0 256.0h149.3q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-149.3z"/>
-<text x="288.3" y="267.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">62,8 %</text>
-<text x="448.0" y="86.0" fill="#e6edf3" font-size="14" font-weight="600" text-anchor="start">Числа: теми же словами, что в эталоне</text>
-<text x="448.0" y="104.0" fill="#9198a1" font-size="12" font-weight="400" text-anchor="start">% числовых токенов, больше — лучше</text>
-<path stroke="#484f58" stroke-width="1" d="M559.5 120V276"/>
-<text x="552.0" y="137.5" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="end">NormNorm</text>
-<path fill="#338ced" d="M560.0 126.0h198.9q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-198.9z"/>
-<text x="769.9" y="137.5" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="start">83,1 %</text>
-<text x="552.0" y="163.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">rutextnorm</text>
-<path fill="#656d77" d="M560.0 152.0h190.2q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-190.2z"/>
-<text x="761.2" y="163.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">79,6 %</text>
-<text x="552.0" y="189.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">ru-normalizr</text>
-<path fill="#656d77" d="M560.0 178.0h190.5q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-190.5z"/>
-<text x="761.5" y="189.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">79,7 %</text>
-<text x="552.0" y="215.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm small</text>
-<path fill="#656d77" d="M560.0 204.0h136.1q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-136.1z"/>
-<text x="707.1" y="215.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">57,4 %</text>
-<text x="552.0" y="241.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm medium</text>
-<path fill="#656d77" d="M560.0 230.0h135.8q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-135.8z"/>
-<text x="706.8" y="241.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">57,3 %</text>
-<text x="552.0" y="267.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm big</text>
-<path fill="#656d77" d="M560.0 256.0h130.5q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-130.5z"/>
-<text x="701.5" y="267.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">55,1 %</text>
-<text x="16.0" y="308.0" fill="#e6edf3" font-size="14" font-weight="600" text-anchor="start">Предложения целиком, как в эталоне</text>
-<text x="16.0" y="326.0" fill="#9198a1" font-size="12" font-weight="400" text-anchor="start">% предложений, больше — лучше</text>
-<path stroke="#484f58" stroke-width="1" d="M127.5 342V498"/>
-<text x="120.0" y="359.5" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="end">NormNorm</text>
-<path fill="#338ced" d="M128.0 348.0h185.4q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-185.4z"/>
-<text x="324.4" y="359.5" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="start">77,6 %</text>
-<text x="120.0" y="385.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">rutextnorm</text>
-<path fill="#656d77" d="M128.0 374.0h192.8q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-192.8z"/>
-<text x="331.8" y="385.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">80,6 %</text>
-<text x="120.0" y="411.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">ru-normalizr</text>
-<path fill="#656d77" d="M128.0 400.0h179.3q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-179.3z"/>
-<text x="318.3" y="411.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">75,1 %</text>
-<text x="120.0" y="437.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm small</text>
-<path fill="#656d77" d="M128.0 426.0h158.5q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-158.5z"/>
-<text x="297.5" y="437.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">66,6 %</text>
-<text x="120.0" y="463.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm medium</text>
-<path fill="#656d77" d="M128.0 452.0h162.9q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-162.9z"/>
-<text x="301.9" y="463.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">68,4 %</text>
-<text x="120.0" y="489.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm big</text>
-<path fill="#656d77" d="M128.0 478.0h159.5q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-159.5z"/>
-<text x="298.5" y="489.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">67,0 %</text>
-<text x="448.0" y="308.0" fill="#e6edf3" font-size="14" font-weight="600" text-anchor="start">Время на предложение</text>
-<text x="448.0" y="326.0" fill="#9198a1" font-size="12" font-weight="400" text-anchor="start">медиана, CPU, шкала логарифмическая, меньше — лучше</text>
-<path stroke="#262c34" stroke-width="1" d="M560.0 342V498"/>
-<path stroke="#262c34" stroke-width="1" d="M600.7 342V498"/>
-<path stroke="#262c34" stroke-width="1" d="M641.3 342V498"/>
-<path stroke="#262c34" stroke-width="1" d="M682.0 342V498"/>
-<path stroke="#262c34" stroke-width="1" d="M722.7 342V498"/>
-<path stroke="#262c34" stroke-width="1" d="M763.3 342V498"/>
-<path stroke="#262c34" stroke-width="1" d="M804.0 342V498"/>
-<text x="560.0" y="513.0" fill="#9198a1" font-size="11" font-weight="400" text-anchor="middle">1 мкс</text>
-<text x="682.0" y="513.0" fill="#9198a1" font-size="11" font-weight="400" text-anchor="middle">1 мс</text>
-<text x="804.0" y="513.0" fill="#9198a1" font-size="11" font-weight="400" text-anchor="middle">1 с</text>
-<text x="552.0" y="359.5" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="end">NormNorm</text>
-<circle cx="573.1" cy="355.0" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
-<text x="583.1" y="359.5" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="start">2 мкс</text>
-<text x="552.0" y="385.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">rutextnorm</text>
-<circle cx="647.5" cy="381.0" r="6" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
-<text x="657.5" y="385.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">0,14 мс</text>
-<text x="552.0" y="411.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">ru-normalizr</text>
-<circle cx="688.7" cy="407.0" r="6" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
-<text x="698.7" y="411.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">1,5 мс</text>
-<text x="552.0" y="437.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm small</text>
-<circle cx="766.5" cy="433.0" r="6" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
-<text x="776.5" y="437.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">119 мс</text>
-<text x="552.0" y="463.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm medium</text>
-<circle cx="774.9" cy="459.0" r="6" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
-<text x="784.9" y="463.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">193 мс</text>
-<text x="552.0" y="489.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm big</text>
-<circle cx="790.4" cy="485.0" r="6" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
-<text x="800.4" y="489.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">464 мс</text>
-<text x="16.0" y="547.0" fill="#9198a1" font-size="12" font-weight="400" text-anchor="start">NormNorm — ветка main, вызов из Rust; остальные вызывались из Python. RUNorm на GPU: 64–154 мс на предложение.</text>
-<text x="16.0" y="565.0" fill="#9198a1" font-size="12" font-weight="400" text-anchor="start">rutextnorm настраивался на этом эталоне, NormNorm — нет. Эталон машинный и местами неверен.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="246" viewBox="0 0 880 246" role="img" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+<title>Сравнение нормализаторов на тесте Google</title>
+<desc>NormNorm: число верно 94,0 %, число дословно 83,1 %, предложение целиком 77,6 %, время на предложение 2 мкс; rutextnorm: число верно 92,8 %, число дословно 79,6 %, предложение целиком 80,6 %, время на предложение 0,14 мс; ru-normalizr: число верно 90,0 %, число дословно 79,7 %, предложение целиком 75,1 %, время на предложение 1,5 мс; RUNorm small: число верно 67,5 %, число дословно 57,4 %, предложение целиком 66,6 %, время на предложение 119 мс; RUNorm medium: число верно 65,0 %, число дословно 57,3 %, предложение целиком 68,4 %, время на предложение 193 мс; RUNorm big: число верно 62,8 %, число дословно 55,1 %, предложение целиком 67,0 %, время на предложение 464 мс</desc>
+<rect width="880" height="246" fill="#0d1117"/>
+<text x="120.0" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="end">NormNorm</text>
+<text x="120.0" y="79.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">rutextnorm</text>
+<text x="120.0" y="105.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">ru-normalizr</text>
+<text x="120.0" y="131.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm small</text>
+<text x="120.0" y="157.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm medium</text>
+<text x="120.0" y="183.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm big</text>
+<text x="132.0" y="20.0" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="start">Число верно, %</text>
+<path stroke="#484f58" stroke-width="1" d="M131.5 36V192"/>
+<path fill="#338ced" d="M132.0 42.0h105.1q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-105.1z"/>
+<text x="247.1" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="start">94,0</text>
+<path fill="#656d77" d="M132.0 68.0h103.6q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-103.6z"/>
+<text x="245.6" y="79.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">92,8</text>
+<path fill="#656d77" d="M132.0 94.0h100.4q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-100.4z"/>
+<text x="242.4" y="105.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">90,0</text>
+<path fill="#656d77" d="M132.0 120.0h74.3q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-74.3z"/>
+<text x="216.3" y="131.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">67,5</text>
+<path fill="#656d77" d="M132.0 146.0h71.4q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-71.4z"/>
+<text x="213.4" y="157.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">65,0</text>
+<path fill="#656d77" d="M132.0 172.0h68.9q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-68.9z"/>
+<text x="210.9" y="183.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">62,8</text>
+<text x="316.0" y="20.0" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="start">Число дословно, %</text>
+<path stroke="#484f58" stroke-width="1" d="M315.5 36V192"/>
+<path fill="#338ced" d="M316.0 42.0h92.4q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-92.4z"/>
+<text x="418.4" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="start">83,1</text>
+<path fill="#656d77" d="M316.0 68.0h88.3q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-88.3z"/>
+<text x="414.3" y="79.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">79,6</text>
+<path fill="#656d77" d="M316.0 94.0h88.5q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-88.5z"/>
+<text x="414.5" y="105.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">79,7</text>
+<path fill="#656d77" d="M316.0 120.0h62.6q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-62.6z"/>
+<text x="388.6" y="131.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">57,4</text>
+<path fill="#656d77" d="M316.0 146.0h62.5q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-62.5z"/>
+<text x="388.5" y="157.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">57,3</text>
+<path fill="#656d77" d="M316.0 172.0h60.0q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-60.0z"/>
+<text x="386.0" y="183.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">55,1</text>
+<text x="500.0" y="20.0" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="start">Предложение целиком, %</text>
+<path stroke="#484f58" stroke-width="1" d="M499.5 36V192"/>
+<path fill="#338ced" d="M500.0 42.0h86.0q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-86.0z"/>
+<text x="596.0" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">77,6</text>
+<path fill="#656d77" d="M500.0 68.0h89.5q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-89.5z"/>
+<text x="599.5" y="79.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="start">80,6</text>
+<path fill="#656d77" d="M500.0 94.0h83.1q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-83.1z"/>
+<text x="593.1" y="105.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">75,1</text>
+<path fill="#656d77" d="M500.0 120.0h73.3q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-73.3z"/>
+<text x="583.3" y="131.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">66,6</text>
+<path fill="#656d77" d="M500.0 146.0h75.3q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-75.3z"/>
+<text x="585.3" y="157.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">68,4</text>
+<path fill="#656d77" d="M500.0 172.0h73.7q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-73.7z"/>
+<text x="583.7" y="183.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">67,0</text>
+<text x="684.0" y="20.0" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="start">Время на предложение</text>
+<path stroke="#262c34" stroke-width="1" d="M684.0 36V192"/>
+<text x="684.0" y="205.0" fill="#9198a1" font-size="10.5" font-weight="400" text-anchor="middle">1 мкс</text>
+<path stroke="#262c34" stroke-width="1" d="M742.0 36V192"/>
+<text x="742.0" y="205.0" fill="#9198a1" font-size="10.5" font-weight="400" text-anchor="middle">1 мс</text>
+<path stroke="#262c34" stroke-width="1" d="M800.0 36V192"/>
+<text x="800.0" y="205.0" fill="#9198a1" font-size="10.5" font-weight="400" text-anchor="middle">1 с</text>
+<circle cx="690.2" cy="49.0" r="5" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="699.2" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="start">2 мкс</text>
+<circle cx="725.6" cy="75.0" r="5" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
+<text x="734.6" y="79.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">0,14 мс</text>
+<circle cx="745.2" cy="101.0" r="5" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
+<text x="754.2" y="105.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">1,5 мс</text>
+<circle cx="782.2" cy="127.0" r="5" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
+<text x="791.2" y="131.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">119 мс</text>
+<circle cx="786.2" cy="153.0" r="5" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
+<text x="795.2" y="157.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">193 мс</text>
+<circle cx="793.5" cy="179.0" r="5" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
+<text x="802.5" y="183.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">464 мс</text>
+<text x="12.0" y="222.0" fill="#9198a1" font-size="11.5" font-weight="400" text-anchor="start">Google TN, русский тест: 6 811 предложений, 2026-12-03. CPU, медиана, шкала времени логарифмическая.</text>
+<text x="12.0" y="238.0" fill="#9198a1" font-size="11.5" font-weight="400" text-anchor="start">NormNorm вызван из Rust, остальные из Python. rutextnorm настроен на этом эталоне.</text>
 </svg>

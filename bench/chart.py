@@ -14,12 +14,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import read_json  # noqa: E402
 from google import NUMERIC  # noqa: E402
 
-# One order for all panels (by the first one), so a system keeps its row.
 SYSTEMS = [("normnorm-main", "NormNorm"), ("rutextnorm", "rutextnorm"), ("ru-normalizr", "ru-normalizr"),
            ("runorm-small", "RUNorm small"), ("runorm-medium", "RUNorm medium"), ("runorm-big", "RUNorm big")]
 OURS = "normnorm-main"
+COLUMNS = [("value", "Число верно, %"), ("form", "Число дословно, %"), ("sentences", "Предложение целиком, %"),
+           ("ms", "Время на предложение")]
 
-# Emphasis: NormNorm in the accent hue, the rest in grey. Surfaces are those of GitHub's light and dark themes.
+# NormNorm in the accent hue, the rest in grey. Surfaces are those of GitHub's light and dark themes.
 THEMES = {
     "light": {"surface": "#ffffff", "ink": "#1f2328", "muted": "#59636e", "grid": "#e7e9ec", "axis": "#c4c8cd",
               "ours": "#257de0", "rest": "#a7adb5"},
@@ -27,9 +28,9 @@ THEMES = {
              "ours": "#338ced", "rest": "#656d77"},
 }
 
-WIDTH, HEIGHT = 880, 578
-PANEL, LABELS, PLOT = 416, 112, 244  # panel width, room for the system names, length of the plot
-ROW, BAR = 26, 14
+WIDTH, HEIGHT = 880, 246
+NAMES_END, FIRST, COLUMN, PLOT = 120, 132, 184, 116  # names end here; columns start here; column width; plot length
+TOP, ROW, BAR = 36, 26, 14
 LOG_FROM, LOG_TO = -3, 3  # 1 µs … 1 s, in milliseconds
 
 
@@ -47,18 +48,16 @@ def duration(ms: float) -> str:
     return f"{ms:.0f} мс"
 
 
-def measures(work: Path) -> dict[str, dict[str, float]]:
+def measures(work: Path) -> tuple[dict[str, dict[str, float]], int]:
     google, speed = read_json(work / "google_test.json"), read_json(work / "speed.json")
     out = {}
     for key, _ in SYSTEMS:
         r = google[key]
         total, form, value = (sum(r["classes"].get(c, [0, 0, 0])[i] for c in NUMERIC) for i in range(3))
         done, right = r["sentences"]["all"]
-        gpu = speed.get(f"latency:{key}:cuda")
         out[key] = {"value": 100 * value / total, "form": 100 * form / total, "sentences": 100 * right / done,
-                    "ms": speed[f"latency:{key}:cpu"]["p50_ms"], "gpu_ms": gpu["p50_ms"] if gpu else None,
-                    "count": google["_data"]["sentences"]}
-    return out
+                    "ms": speed[f"latency:{key}:cpu"]["p50_ms"]}
+    return out, google["_data"]["sentences"]
 
 
 def text(x: float, y: float, s: str, fill: str, size: float = 12.5, weight: int = 400, anchor: str = "start") -> str:
@@ -73,67 +72,58 @@ def bar(x: float, y: float, length: float, fill: str) -> str:
             f'q0 {r:.1f} {-r:.1f} {r:.1f}h{r - length:.1f}z"/>')
 
 
-def panel(x: float, y: float, title: str, note: str, key: str, data: dict, c: dict) -> list[str]:
-    start, top = x + LABELS, y + 34
-    bottom = top + ROW * len(SYSTEMS)
-    out = [text(x, y, title, c["ink"], 14, 600), text(x, y + 18, note, c["muted"], 12)]
+def column(x: float, key: str, title: str, data: dict, c: dict) -> list[str]:
+    bottom = TOP + ROW * len(SYSTEMS)
     timing = key == "ms"
+    best = (min if timing else max)(d[key] for d in data.values())
+    out = [text(x, 20, title, c["ink"], 12.5, 600)]
 
     def at(ms: float) -> float:
-        return start + (math.log10(ms) - LOG_FROM) / (LOG_TO - LOG_FROM) * PLOT
+        return x + (math.log10(ms) - LOG_FROM) / (LOG_TO - LOG_FROM) * PLOT
 
     if timing:
-        for power in range(LOG_FROM, LOG_TO + 1):
-            gx = at(10.0 ** power)
-            out.append(f'<path stroke="{c["grid"]}" stroke-width="1" d="M{gx:.1f} {top}V{bottom}"/>')
         for power, label in ((-3, "1 мкс"), (0, "1 мс"), (3, "1 с")):
-            out.append(text(at(10.0 ** power), bottom + 15, label, c["muted"], 11, anchor="middle"))
+            gx = at(10.0 ** power)
+            out.append(f'<path stroke="{c["grid"]}" stroke-width="1" d="M{gx:.1f} {TOP}V{bottom}"/>')
+            out.append(text(gx, bottom + 13, label, c["muted"], 10.5, anchor="middle"))
     else:
-        out.append(f'<path stroke="{c["axis"]}" stroke-width="1" d="M{start - 0.5} {top}V{bottom}"/>')
+        out.append(f'<path stroke="{c["axis"]}" stroke-width="1" d="M{x - 0.5} {TOP}V{bottom}"/>')
 
-    for i, (system, name) in enumerate(SYSTEMS):
-        mid = top + ROW * i + ROW / 2
-        ours = system == OURS
-        fill = c["ours"] if ours else c["rest"]
-        weight = 600 if ours else 400
-        out.append(text(start - 8, mid + 4.5, name, c["ink"], 12.5, weight, "end"))
+    for i, (system, _) in enumerate(SYSTEMS):
+        mid = TOP + ROW * i + ROW / 2
+        fill = c["ours"] if system == OURS else c["rest"]
         v = data[system][key]
+        weight = 700 if v == best else 400  # bold: the best of the column, whoever it is
         if timing:
-            px = at(v)
-            out.append(f'<circle cx="{px:.1f}" cy="{mid:.1f}" r="6" fill="{fill}" stroke="{c["surface"]}" '
+            out.append(f'<circle cx="{at(v):.1f}" cy="{mid:.1f}" r="5" fill="{fill}" stroke="{c["surface"]}" '
                        'stroke-width="2"/>')
-            out.append(text(px + 10, mid + 4.5, duration(v), c["ink"], 12.5, weight))
+            out.append(text(at(v) + 9, mid + 4.5, duration(v), c["ink"], 12.5, weight))
         else:
             length = PLOT * v / 100
-            out.append(bar(start, mid - BAR / 2, length, fill))
-            out.append(text(start + length + 7, mid + 4.5, f"{comma(v, 1)} %", c["ink"], 12.5, weight))
+            out.append(bar(x, mid - BAR / 2, length, fill))
+            out.append(text(x + length + 6, mid + 4.5, comma(v, 1), c["ink"], 12.5, weight))
     return out
 
 
-def chart(data: dict, date: str, theme: str) -> str:
+def chart(data: dict, sentences: int, date: str, theme: str) -> str:
     c = THEMES[theme]
-    count = f"{data[OURS]['count']:,}".replace(",", " ")
-    gpu = sorted(d["gpu_ms"] for k, d in data.items() if k.startswith("runorm") and d["gpu_ms"])
-    summary = "; ".join(f"{name}: значение {comma(data[k]['value'], 1)} %, форма {comma(data[k]['form'], 1)} %, "
-                        f"предложения {comma(data[k]['sentences'], 1)} %, {duration(data[k]['ms'])}"
-                        for k, name in SYSTEMS)
+    count = f"{sentences:,}".replace(",", " ")
+    summary = "; ".join(f"{name}: " + ", ".join(
+        f"{title.removesuffix(', %').lower()} {duration(data[k][key]) if key == 'ms' else comma(data[k][key], 1) + ' %'}"
+        for key, title in COLUMNS) for k, name in SYSTEMS)
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}" '
            'role="img" font-family="system-ui, -apple-system, \'Segoe UI\', Roboto, sans-serif">',
-           "<title>NormNorm и другие нормализаторы на тесте Google</title>",
+           "<title>Сравнение нормализаторов на тесте Google</title>",
            f"<desc>{escape(summary)}</desc>",
-           f'<rect width="{WIDTH}" height="{HEIGHT}" fill="{c["surface"]}"/>',
-           text(16, 28, "NormNorm и другие нормализаторы на тесте Google", c["ink"], 18, 600),
-           text(16, 49, f"Русская часть данных Sproat & Jaitly, {count} предложений. Замеры {date}, "
-                        "сделаны автором NormNorm.", c["muted"], 12.5)]
-    left, right = 16, WIDTH - 16 - PANEL
-    out += panel(left, 86, "Числа: названо верное значение", "% числовых токенов, больше — лучше", "value", data, c)
-    out += panel(right, 86, "Числа: теми же словами, что в эталоне", "% числовых токенов, больше — лучше", "form", data, c)
-    out += panel(left, 308, "Предложения целиком, как в эталоне", "% предложений, больше — лучше", "sentences", data, c)
-    out += panel(right, 308, "Время на предложение", "медиана, CPU, шкала логарифмическая, меньше — лучше", "ms", data, c)
-    notes = ["NormNorm — ветка main, вызов из Rust; остальные вызывались из Python. "
-             f"RUNorm на GPU: {gpu[0]:.0f}–{gpu[-1]:.0f} мс на предложение.",
-             "rutextnorm настраивался на этом эталоне, NormNorm — нет. Эталон машинный и местами неверен."]
-    out += [text(16, HEIGHT - 31 + 18 * i, line, c["muted"], 12) for i, line in enumerate(notes)]
+           f'<rect width="{WIDTH}" height="{HEIGHT}" fill="{c["surface"]}"/>']
+    for i, (system, name) in enumerate(SYSTEMS):
+        out.append(text(NAMES_END, TOP + ROW * i + ROW / 2 + 4.5, name, c["ink"], 12.5,
+                        700 if system == OURS else 400, "end"))
+    for i, (key, title) in enumerate(COLUMNS):
+        out += column(FIRST + COLUMN * i, key, title, data, c)
+    note = f"Google TN, русский тест: {count} предложений, {date}. CPU, медиана, шкала времени логарифмическая."
+    caveat = "NormNorm вызван из Rust, остальные из Python. rutextnorm настроен на этом эталоне."
+    out += [text(12, HEIGHT - 24, note, c["muted"], 11.5), text(12, HEIGHT - 8, caveat, c["muted"], 11.5)]
     out.append("</svg>")
     return "\n".join(out) + "\n"
 
@@ -145,11 +135,11 @@ def main() -> None:
     a.add_argument("--date", default="", help="date of the run; by default the name of the --work folder")
     args = a.parse_args()
     work, out = Path(args.work), Path(args.out)
-    data = measures(work)
+    data, sentences = measures(work)
     out.mkdir(parents=True, exist_ok=True)
     for theme in THEMES:
         path = out / f"benchmark-{theme}.svg"
-        path.write_text(chart(data, args.date or work.resolve().name, theme), encoding="utf-8", newline="\n")
+        path.write_text(chart(data, sentences, args.date or work.resolve().name, theme), encoding="utf-8", newline="\n")
         print(path)
 
 
