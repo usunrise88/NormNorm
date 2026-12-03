@@ -1,4 +1,4 @@
-//! The full pipeline: core -> grammar -> orthoepy, and its traceable result.
+//! The full pipeline: core -> agreement -> grammar -> orthoepy, and its traceable result.
 
 use std::ops::Range;
 
@@ -11,6 +11,8 @@ pub use crate::orthoepy::{OrthoLexicon, OrthoepyMode};
 pub enum Stage {
     /// Numbers, dates, abbreviations (the existing normalizer).
     Core,
+    /// Case and gender agreement.
+    Agreement,
     Grammar,
     Orthoepy,
 }
@@ -20,7 +22,7 @@ pub enum Stage {
 pub struct StageEdit {
     pub stage: Stage,
     /// Byte range in the text this stage received: the input for `Core`, the core's output for
-    /// `Grammar`, [`NormResult::source_text`] for `Orthoepy`.
+    /// `Agreement`, the output of `Agreement` for `Grammar`, [`NormResult::source_text`] for `Orthoepy`.
     pub span: Range<usize>,
     pub rule_id: String,
     pub before: String,
@@ -66,5 +68,6 @@ pub(crate) fn rule_id(r: Rule) -> &'static str {
         Rule::Symbol => "symbol",
         Rule::Latin => "latin",
         Rule::Url => "url",
+        Rule::Dictionary => "dictionary",
     }
 }

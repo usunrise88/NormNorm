@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/usunrise88/normnorm/docs/normalization_settings.schema.json",
+  "title": "normalization_settings",
+  "description": "The block `ext.normalization_settings` of a robot: what NormNorm does with the text before it is synthesized. An absent block, an empty one or `enabled: false` means no normalization. The schema is strict (it is for editors and for review); the reader in normnorm.robot.parse_block is lenient: an unknown key or a bad value is dropped with a warning, the call is never failed.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "Reserved for a future change of the format; ignored.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "enabled": {
+      "description": "false switches the robot off without losing its settings.",
+      "type": "boolean",
+      "default": true
+    },
+    "languages": {
+      "description": "The languages the block applies to (the language of the call, its primary subtag). The library reads Russian only.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 2 },
+      "minItems": 1,
+      "default": ["ru"]
+    },
+    "numbers": {
+      "description": "Numbers, dates, times, money, units, addresses, phones, abbreviations (the core). Also applies `dictionary`.",
+      "type": "boolean",
+      "default": true
+    },
+    "agreement": {
+      "description": "Case and gender endings of the reply of an LLM, over a morphological dictionary: 'Понял, заявка принят', '5 задолженности'. off: not touched; check: found and reported, not changed; fix: changed where there is one answer.",
+      "enum": ["off", "check", "fix"],
+      "default": "off"
+    },
+    "agreement_rules": {
+      "description": "Which rules of the agreement stage run (default: all).",
+      "type": "array",
+      "items": { "enum": ["phrases", "numerals", "verbs", "pronouns", "predicates", "relative"] },
+      "uniqueItems": true
+    },
+    "speaker": {
+      "description": "The gender of the voice: 'я понял' becomes 'я поняла' for female. none leaves first-person verbs alone.",
+      "enum": ["none", "female", "male"],
+      "default": "none"
+    },
+    "orthoepy": {
+      "description": "Respell words as they are spoken ('что' -> 'што'). safe: only the sure cases; full: every case the rules know. A stress marker after it has to be told to leave the respelled words alone.",
+      "enum": ["off", "safe", "full"],
+      "default": "off"
+    },
+    "grammar": {
+      "description": "The older, narrower agreement checks. Prefer `agreement`.",
+      "enum": ["off", "check", "fix"],
+      "default": "off"
+    },
+    "skip_markup": {
+      "description": "Leave <tags> (SSML) and {placeholders} exactly as written. On by default for robots.",
+      "type": "boolean",
+      "default": true
+    },
+    "dictionary": {
+      "description": "Replacements made before everything else: 'source' -> 'reading'. Made by the stage of `numbers`, which must be on.",
+      "type": "object",
+      "additionalProperties": { "type": "string", "maxLength": 500 },
+      "maxProperties": 5000,
+      "propertyNames": { "minLength": 1, "maxLength": 500, "pattern": "^[^=\\n\\u0000]+$" }
+    },
+    "lexicon": {
+      "description": "Respellings of orthoepy: 'word' -> 'how it is said'. Used by `orthoepy`.",
+      "type": "object",
+      "additionalProperties": { "type": "string", "maxLength": 500 },
+      "maxProperties": 5000,
+      "propertyNames": { "minLength": 1, "maxLength": 500, "pattern": "^[^\\t\\n\\u0000]+$" }
+    },
+    "restore_yo": { "description": "Restore «ё» in the words of the dictionary.", "type": "boolean", "default": true },
+    "expand_acronyms": { "description": "ТЭЦ -> «тэц», СГК -> «эс гэ ка».", "type": "boolean", "default": true },
+    "phone_pauses": { "description": "Commas between the groups of a phone number.", "type": "boolean", "default": true },
+    "translit_latin": { "description": "Transliterate Latin words that are not known.", "type": "boolean", "default": false },
+    "omit_one_thousand": { "description": "1753 -> «тысяча семьсот…» instead of «одна тысяча…».", "type": "boolean", "default": false },
+    "unitless_money": { "description": "«в размере 16286,82» -> rubles and kopecks.", "type": "boolean", "default": true },
+    "strict_dates": { "description": "Leave dates that do not exist (31.11.2026) alone.", "type": "boolean", "default": false },
+    "street_numerals_genitive": { "description": "«пл. 40 лет Октября» -> «сорока лет».", "type": "boolean", "default": true },
+    "read_versions": { "description": "«версия 1.10.12» is read, not left as written.", "type": "boolean", "default": true }
+  },
+  "examples": [
+    { "numbers": true },
+    { "numbers": true, "agreement": "fix", "speaker": "female" },
+    {
+      "numbers": true,
+      "agreement": "fix",
+      "agreement_rules": ["phrases", "numerals", "verbs"],
+      "speaker": "male",
+      "orthoepy": "safe",
+      "dictionary": { "1С:ЗУП": "один эс зуп", "WB": "вайлдберриз" },
+      "lexicon": { "что": "што" },
+      "unitless_money": false
+    },
+    { "enabled": false, "agreement": "fix" }
+  ]
+}

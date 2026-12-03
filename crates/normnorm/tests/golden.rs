@@ -59,3 +59,8 @@ fn golden_notices() {
 fn golden_damga3() {
     run("damga3.txt");
 }
+
+#[test]
+fn golden_ru_normalizr() {
+    run("ru_normalizr.txt");
+}

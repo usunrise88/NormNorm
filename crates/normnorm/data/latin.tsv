@@ -52,3 +52,36 @@ lego	лего
 pdf	пи ди эф
 sms	эс эм эс
 usb	ю эс би
+# whole words from ru-normalizr's latinization dictionary (MIT, see eval/ru-normalizr/LICENSE) and product words
+server	сервер
+updates	апдейтс
+improve	импрув
+browser	браузер
+security	секьюрити
+download	даунлоуд
+archives	аркайвз
+mobile	мобайл
+device	дивайс
+devices	дивайсиз
+code	коуд
+engineering	энджиниринг
+support	сапорт
+platform	платформ
+platforms	платформз
+network	нетворк
+source	сорс
+review	ривью
+stable	стейбл
+remote	римоут
+ipsec	ай пи сек
+html	эйч ти эм эл
+premium	премиум
+sale	сейл
+app	апп
+pro	про
+max	макс
+plus	плюс
+mini	мини
+login	логин
+password	пассворд
+smart	смарт

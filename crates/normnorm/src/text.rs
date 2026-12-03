@@ -263,7 +263,7 @@ pub fn latin_letter_name_en(c: char) -> Option<&'static str> {
         'l' => "эл",
         'm' => "эм",
         'n' => "эн",
-        'o' => "оу",
+        'o' => "о",
         'p' => "пи",
         'q' => "кью",
         'r' => "ар",

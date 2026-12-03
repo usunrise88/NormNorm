@@ -8,13 +8,12 @@
 ## Что нужно
 
 * Python 3.12 и пакеты из [requirements.txt](requirements.txt) в отдельном окружении (torch с CUDA — из индекса PyTorch).
-* Rust: две сборки NormNorm и замерщик задержки.
+* Rust: NormNorm и замерщик задержки.
 
   ```
-  cargo build --release -p normnorm-cli                      # NormNorm (main): target/release/normnorm
+  cargo build --release -p normnorm-cli                      # target/release/normnorm
   cargo build --release --manifest-path bench/latency/Cargo.toml
-  git worktree add ../normnorm-pr2 origin/ru-normalizr-import
-  cargo build --release -p normnorm-ffi --manifest-path ../normnorm-pr2/Cargo.toml
+  cargo build --release -p normnorm-ffi                      # только для системы normnorm-ffi
   ```
 
 * Веса RUNorm (≈2,4 ГБ): `python -I bench/fetch_models.py bench/work/models`.
@@ -23,8 +22,7 @@
   для замеров нужен файл `output-00099-of-00100`. В репозиторий данные не кладутся. Скачанный 2026-12-03 архив
   (zip с `ru_with_types.tgz` внутри, 1 500 712 466 байт):
   SHA-256 `d9ae5723b25c927c137bdbfb47a7e18476e3ef1046eefa3f8f758dc294340666`.
-* Эталонные наборы ru-normalizr берутся из `eval/ru-normalizr/` или, пока их нет в ветке, из
-  `origin/ru-normalizr-import`.
+* Эталонные наборы ru-normalizr лежат в `eval/ru-normalizr/`.
 
 ## Запуск
 
@@ -37,7 +35,7 @@ python -I bench/report.py --work bench/work
 python -I bench/chart.py --work bench/results/2026-12-03 --out docs/images        # график для README
 ```
 
-`COMMON` — это `--work bench/work --models bench/work/models --nn-main target/release/normnorm --nn-import ../normnorm-pr2`.
+`COMMON` — это `--work bench/work --models bench/work/models --nn-main target/release/normnorm`.
 `--systems a,b` ограничивает список систем, `--device cpu|cuda` задаёт устройство для RUNorm в замерах точности.
 `speed.py` меряет в том числе объём на диске и холодный старт; запускать его на свободной машине.
 

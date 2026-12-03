@@ -26,6 +26,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "normnorm-ffi"
+version = "0.2.0"
+dependencies = [
+ "normnorm",
+]
+
+[[package]]
 name = "normnorm-py"
 version = "0.2.0"
 dependencies = [

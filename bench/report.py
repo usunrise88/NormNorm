@@ -10,7 +10,7 @@ from accuracy import ALL  # noqa: E402
 from common import read_json, reference_sets  # noqa: E402
 from google import CONVENTIONAL, NUMERIC  # noqa: E402
 
-NAMES = {"identity": "без нормализации", "normnorm-main": "NormNorm (main)", "normnorm-pr2": "NormNorm (ветка PR 2)",
+NAMES = {"identity": "без нормализации", "normnorm-main": "NormNorm", "normnorm-ffi": "NormNorm из Python",
          "ru-normalizr": "ru-normalizr", "rutextnorm": "rutextnorm", "runorm-small": "RUNorm small",
          "runorm-medium": "RUNorm medium", "runorm-big": "RUNorm big"}
 

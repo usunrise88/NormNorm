@@ -114,7 +114,7 @@ def runorm_system(size: str):
 SYSTEMS = {
     "identity": identity,
     "normnorm-main": nn_main,
-    "normnorm-pr2": nn_import,
+    "normnorm-ffi": nn_import,
     "ru-normalizr": ru_normalizr_system,
     "rutextnorm": rutextnorm_system,
     "runorm-small": runorm_system("small"),

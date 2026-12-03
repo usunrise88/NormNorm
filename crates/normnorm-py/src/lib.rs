@@ -23,6 +23,8 @@ use pyo3::types::{PyDict, PyList};
 fn stage_name(stage: Stage) -> &'static str {
     match stage {
         Stage::Core => "core",
+        // off here: the binding does not expose the agreement stage, so it never reports an edit
+        Stage::Agreement => "agreement",
         Stage::Grammar => "grammar",
         Stage::Orthoepy => "orthoepy",
     }

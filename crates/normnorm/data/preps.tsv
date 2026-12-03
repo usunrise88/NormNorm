@@ -72,3 +72,16 @@
 уплатите	a	-	a
 перечислить	a	-	a
 перечислите	a	-	a
+# price verbs take the accusative (after ru-normalizr): "стоит 1 ₺" -> "стоит одну лиру"
+стоит	a	-	a
+стоят	a	-	a
+стоил	a	-	a
+стоила	a	-	a
+стоило	a	-	a
+стоили	a	-	a
+# nouns that govern the genitive of an amount
+количестве	g	-	g
+сумме	g	-	g
+пределах	g	-	g
+объёме	g	-	g
+объеме	g	-	g

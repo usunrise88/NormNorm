@@ -6,42 +6,20 @@
  },
  "latency:normnorm-main:cpu": {
   "calls": 500,
-  "p50_ms": 0.0021,
-  "p95_ms": 0.005,
-  "mean_ms": 0.0023448,
-  "total_sec": 0.0011724,
-  "chars_per_sec": 32130672.125554416,
-  "load_sec": 0.0003696,
-  "peak_rss_mb": 5.955584,
+  "p50_ms": 0.0026,
+  "p95_ms": 0.0171,
+  "mean_ms": 0.004154,
+  "total_sec": 0.002077,
+  "chars_per_sec": 18136735.67645643,
+  "load_sec": 0.0007407,
+  "peak_rss_mb": 7.258112,
   "passes_sec": [
-   0.0013385,
-   0.0013244,
-   0.0012221,
-   0.0011894,
-   0.0011724
+   0.002125,
+   0.0023045,
+   0.001996,
+   0.0019704,
+   0.002077
   ]
- },
- "latency:normnorm-pr2:cpu": {
-  "calls": 500,
-  "p50_ms": 0.006299989763647318,
-  "p95_ms": 0.020099978428333998,
-  "mean_ms": 0.008007399854250252,
-  "total_sec": 0.004003699927125126,
-  "chars_per_sec": 9408797.034159627,
-  "system": "normnorm-pr2",
-  "device": "cpu",
-  "load_sec": 0.021103299979586154,
-  "passes_sec": [
-   0.004277900094166398,
-   0.004009699798189104,
-   0.0038442996446974576,
-   0.0050230000633746386,
-   0.004003699927125126
-  ],
-  "peak_rss_mb": 24.203264,
-  "peak_gpu_mb": null,
-  "torch_threads": null,
-  "errors": 0
  },
  "latency:ru-normalizr:cpu": {
   "calls": 500,
@@ -197,14 +175,8 @@
  },
  "long:normnorm-main": {
   "chars": 300000,
-  "sec": 0.0083467,
-  "peak_rss_mb": 6.750208
- },
- "long:normnorm-pr2": {
-  "chars": 300000,
-  "sec": 0.016946999996434897,
-  "peak_rss_mb": 26.97216,
-  "error": null
+  "sec": 0.0146661,
+  "peak_rss_mb": 8.400896
  },
  "long:ru-normalizr": {
   "chars": 300000,
@@ -223,11 +195,7 @@
   "repeats": 10
  },
  "cold:normnorm-main": {
-  "sec": 0.010966750007355586,
-  "repeats": 10
- },
- "cold:normnorm-pr2": {
-  "sec": 0.09750084998086095,
+  "sec": 0.012583750009071082,
   "repeats": 10
  },
  "cold:ru-normalizr": {
@@ -264,10 +232,7 @@
  },
  "sizes": {
   "normnorm-main": {
-   "program_bytes": 832512
-  },
-  "normnorm-pr2": {
-   "program_bytes": 4448256
+   "program_bytes": 4621824
   },
   "ru-normalizr": {
    "packages_bytes": 31481343,

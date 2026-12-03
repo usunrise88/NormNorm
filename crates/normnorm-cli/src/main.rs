@@ -30,9 +30,15 @@ OPTIONS:
         --no-acronyms       do not expand acronyms (ТЭЦ, СГК, ...)
         --no-phone-pauses   no commas between groups of digits in phone numbers
         --translit-latin    roughly transliterate unknown Latin words (known words/acronyms/URLs are always read)
+        --dict FILE         replace words by your own readings first: lines \"source=replacement\", \"#\" comments
+        --keep-versions     leave \"версия 2.14.3\" as written (default: \"два точка четырнадцать точка три\")
         --street-numerals-nom  read \"пл. 40 лет Октября\" as \"сорок лет\" (default: genitive, \"сорока лет\")
 
-STAGES (run after the core, grammar first):
+STAGES (run after the core, in this order: agreement, grammar, orthoepy):
+        --agreement MODE    off | check | fix: case and gender endings over the OpenCorpora dictionary (default off)
+        --agreement-rules LIST  phrases,numerals,verbs,pronouns,predicates,relative (default: all)
+        --speaker GENDER    female | male: the voice speaking the text, for \"я поняла\" / \"рад помочь\" (with --agreement)
+        --skip-markup       leave <tags> (SSML) and {placeholders} exactly as written
         --grammar MODE      off | check | fix: case and ending agreement (default off);
                             check reports findings with --explain, fix applies the confident ones
         --fix-threshold X   minimal confidence for an auto-fix (default 0.8)
@@ -54,6 +60,7 @@ struct Args {
     opts: Options,
     lexicon: Option<String>,
     source_text: bool,
+    dict: Option<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -67,6 +74,7 @@ fn parse_args() -> Result<Args, String> {
         opts: Options::default(),
         lexicon: None,
         source_text: false,
+        dict: None,
     };
     let mut it = std::env::args().skip(1).peekable();
     let mut only_text = false;
@@ -88,6 +96,7 @@ fn parse_args() -> Result<Args, String> {
             "-f" | "--file" => a.file = Some(it.next().ok_or("--file needs a path")?),
             "-o" | "--output" => a.output = Some(it.next().ok_or("--output needs a path")?),
             "--lines" => a.lines = true,
+            "--dict" => a.dict = Some(it.next().ok_or("--dict needs a path")?),
             "--explain" => a.explain = true,
             "--bench" => {
                 let n = match it.peek().and_then(|s| s.parse::<u32>().ok()) {
@@ -108,6 +117,11 @@ fn parse_args() -> Result<Args, String> {
             "--no-phone-pauses" => a.opts.phone_pauses = false,
             "--translit-latin" => a.opts.translit_latin = true,
             "--street-numerals-nom" => a.opts.street_numerals_genitive = false,
+            "--keep-versions" => a.opts.read_versions = false,
+            "--agreement" => a.opts.agreement = it.next().ok_or("--agreement needs off, check or fix")?.parse()?,
+            "--agreement-rules" => a.opts.agreement_rules = it.next().ok_or("--agreement-rules needs a list")?.parse()?,
+            "--speaker" => a.opts.speaker = Some(it.next().ok_or("--speaker needs female or male")?.parse()?),
+            "--skip-markup" => a.opts.skip_markup = true,
             "--grammar" => a.opts.grammar = it.next().ok_or("--grammar needs off, check or fix")?.parse()?,
             "--orthoepy" => a.opts.orthoepy = it.next().ok_or("--orthoepy needs off, safe or full")?.parse()?,
             "--fix-threshold" => {
@@ -143,6 +157,7 @@ fn explain(n: &Normalizer, text: &str) {
     for e in &r.edits {
         let stage = match e.stage {
             Stage::Core => "core",
+            Stage::Agreement => "agreement",
             Stage::Grammar => "grammar",
             Stage::Orthoepy => "orthoepy",
         };
@@ -170,7 +185,8 @@ fn explain(n: &Normalizer, text: &str) {
             i.rule_id,
             i.span.start,
             i.span.end,
-            &r.source_text[i.span.clone()],
+            // the span is in the input of the stage that found it: it need not be a boundary of the final text
+            r.source_text.get(i.span.clone()).unwrap_or("…"),
             sugg,
             i.confidence,
             i.message
@@ -214,6 +230,10 @@ fn run() -> Result<(), String> {
     let mut n = Normalizer::with_options(a.opts);
     if let Some(path) = &a.lexicon {
         n = n.with_lexicon(OrthoLexicon::from_file(path)?);
+    }
+    if let Some(path) = &a.dict {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+        n = n.with_dictionary(normnorm::Dictionary::parse(&text)?);
     }
 
     if let Some(iters) = a.bench {

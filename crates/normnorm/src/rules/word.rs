@@ -4,7 +4,25 @@
 use crate::engine::{Engine, Rule, number_start_before, resolve_case};
 use crate::grammar::{Case, FormMask};
 use crate::lexicon::{A_CAP, A_DOC, A_DOT, A_LETTER, A_NUM, A_PREVCAP, AB_ADDR, AB_AFTER_I, AB_DOT, AB_EAT, Lexicon};
+use crate::rules::misc::scan_roman;
 use crate::text::*;
+
+/// "см. стр. 5", "на стр. 12", "там же, стр. 3", "выше (стр. 5)": here "стр." is a page, not a building ("д. 3, стр. 1").
+fn page_cue_before(head: &str) -> bool {
+    let head = head.trim_end();
+    if let Some(outer) = head.strip_suffix('(') {
+        // "д. 3 (стр. 2)" is still a building
+        return !outer.trim_end().ends_with(|c: char| c.is_ascii_digit());
+    }
+    // only the last words are looked at: lower-casing the whole head would make long texts quadratic
+    let head = head.trim_end_matches([',', '.']);
+    let mut words = head.rsplit(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).map(str::to_lowercase);
+    match words.next().as_deref() {
+        Some("см" | "смотри" | "смотрите" | "на") => true,
+        Some("же") => words.next().as_deref() == Some("там"),
+        _ => false,
+    }
+}
 
 impl<'t> Engine<'t> {
     /// Tries all word rules for the word `text[ws..we]`; returns the new position if one fired.
@@ -26,6 +44,11 @@ impl<'t> Engine<'t> {
         }
         if nchars == 2 {
             if let Some(e) = self.try_weekday(ws, we) {
+                return Some(e);
+            }
+        }
+        if (3..=8).contains(&nchars) && self.b.get(we) == Some(&b'.') {
+            if let Some(e) = self.try_adj_abbr(ws, we) {
                 return Some(e);
             }
         }
@@ -53,6 +76,82 @@ impl<'t> Engine<'t> {
             return self.try_yo(ws, we);
         }
         None
+    }
+
+    /// Abbreviated adjectives agree with the word that follows (after ru-normalizr):
+    /// "гос. учреждение" -> "государственное учреждение", "в гос. учреждении" -> "в государственном учреждении",
+    /// "наградили гос. служащего" -> "государственного служащего".
+    fn try_adj_abbr(&mut self, ws: usize, we: usize) -> Option<usize> {
+        use crate::morph::{Slot, analyze_adj, inflect_adj};
+        const ADJ_ABBR: &[(&str, &str)] = &[
+            ("гос", "государственный"),
+            ("офиц", "официальный"),
+            ("междунар", "международный"),
+            ("полит", "политический"),
+            ("юрид", "юридический"),
+            ("юридич", "юридический"),
+            ("муниц", "муниципальный"),
+            ("экон", "экономический"),
+            ("федер", "федеральный"),
+            ("нац", "национальный"),
+            ("мед", "медицинский"),
+            ("техн", "технический"),
+            ("соц", "социальный"),
+            ("коммун", "коммунальный"),
+        ];
+        let text = self.text;
+        lowercase_into(&mut self.lower, &text[ws..we]);
+        let lemma = ADJ_ABBR.iter().find(|(k, _)| *k == self.lower)?.1;
+        let (ns, ne) = next_word_span(text, we + 1)?;
+        let next = &text[ns..ne];
+        if !next.chars().next().is_some_and(|c| c.is_lowercase()) {
+            return None;
+        }
+        let nl = next.to_lowercase();
+        // readings of the next word: an adjective/participle ("служащего") or a noun
+        let gov = self.governor(ws);
+        let mut readings: Vec<(Slot, Case, bool)> = Vec::new();
+        let adj = analyze_adj(&nl);
+        let strong_noun = crate::morph::analyze_noun(&nl).iter().any(|a| a.paradigm.prior >= 85);
+        if !adj.is_empty() && (crate::check::distinct_adj(&nl) || !strong_noun) {
+            readings.extend(adj.iter().map(|r| (r.slot, r.case, r.animate_acc == Some(true))));
+            // "гос. часовой службы": an adjective agrees with the noun after it too
+            if let Some((s2, e2)) = next_word_span(text, ne) {
+                let w2 = text[s2..e2].to_lowercase();
+                if text[s2..].chars().next().is_some_and(|c| c.is_lowercase()) && analyze_adj(&w2).is_empty() {
+                    if let Some(nr) = crate::engine::noun_agreement_readings(&w2, gov) {
+                        let both: Vec<(Slot, Case, bool)> =
+                            readings.iter().copied().filter(|r| nr.iter().any(|n| n.0 == r.0 && n.1 == r.1)).collect();
+                        if !both.is_empty() {
+                            readings = both;
+                        }
+                    }
+                }
+            }
+        } else {
+            readings = crate::engine::noun_agreement_readings(&nl, gov)?;
+        }
+        let mut order: Vec<Case> = Vec::new();
+        if let Some(p) = gov {
+            order.push(p.primary);
+            order.extend(p.alt);
+        }
+        order.extend([Case::Nom, Case::Acc, Case::Gen, Case::Dat, Case::Ins, Case::Prep]);
+        // the first case (by preference) the next word can be in; its readings must agree on the slot
+        let case = order.iter().copied().find(|&c| readings.iter().any(|r| r.1 == c))?;
+        let slots: Vec<(Slot, bool)> = readings.iter().filter(|r| r.1 == case).map(|r| (r.0, r.2)).collect();
+        if slots.iter().any(|s| s.0 != slots[0].0) {
+            return None;
+        }
+        let (slot, anim) = slots[0];
+        let form = inflect_adj(lemma, slot, case, anim)?;
+        self.tmp.clear();
+        self.tmp.push_str(&form);
+        if text[ws..].chars().next().is_some_and(is_cyr_upper) {
+            capitalize_first(&mut self.tmp, 0);
+        }
+        self.emit(Rule::Abbreviation, ws, we + 1, false);
+        Some(we + 1)
     }
 
     /// "т.д." -> "так далее", "т.е." -> "то есть", ...
@@ -258,14 +357,21 @@ impl<'t> Engine<'t> {
         lowercase_into(&mut self.lower, word);
         let entries = lex.addr.get(self.lower.as_str())?;
         let first = word.chars().next()?;
-        // "Д." / "А." — an initial, not an abbreviation
-        if word.chars().count() == 1 && is_upper_letter(first) {
-            return None;
-        }
         let has_dot = self.b.get(we) == Some(&b'.');
         let after_dot = if has_dot { we + 1 } else { we };
+        let entries = if has_dot && self.lower == "стр" && page_cue_before(&text[..ws]) { lex.addr.get("с")? } else { entries };
+        // "Т. II", "кн. IV": a Roman numeral of two letters or more counts as a number after a reference abbreviation
+        let roman_after = has_dot && {
+            let p = after_dot + sep_len_at(self.b, after_dot);
+            // "С. М. Соловьёв": a letter followed by a dot is an initial, not a numeral
+            scan_roman(text, p).is_some_and(|(_, e)| text[p..e].chars().count() >= 2 && self.b.get(e) != Some(&b'.'))
+        };
+        // "Д." / "А." — an initial, not an abbreviation
+        if word.chars().count() == 1 && is_upper_letter(first) && !roman_after {
+            return None;
+        }
         let nc = next_nonspace_char(text, after_dot);
-        let next_num = nc.is_some_and(|c| c.is_ascii_digit() || c == '№');
+        let next_num = roman_after || nc.is_some_and(|c| c.is_ascii_digit() || c == '№');
         let next_cap = nc.is_some_and(is_upper_letter);
         let prev_cap = prev_word_span(text, ws, false).is_some_and(|(s, _)| text[s..].chars().next().is_some_and(is_upper_letter));
         let entry = entries.iter().find(|e| {

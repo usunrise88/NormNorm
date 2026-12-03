@@ -1,6 +1,6 @@
 """Speed, memory and size on disk. Run it on an otherwise idle machine, after the accuracy runs.
 
-python -I speed.py --work DIR --inputs sentences.json --nn-main EXE --nn-latency EXE --nn-import TREE --models DIR
+python -I speed.py --work DIR --inputs sentences.json --nn-main EXE --nn-latency EXE --models DIR
 
 `--inputs` is a file of the worker's input format (google.py leaves `google_test_inputs.json` in its work directory);
 every k-th sentence of it makes the sample. `--nn-latency` is the binary of `bench/latency`.
@@ -21,7 +21,7 @@ from accuracy import common_args, run_worker  # noqa: E402
 from common import read_json, write_json  # noqa: E402
 from worker import ffi_library, peak_rss_mb  # noqa: E402
 
-RULES = ["normnorm-pr2", "ru-normalizr", "rutextnorm"]
+RULES = ["ru-normalizr", "rutextnorm"]
 NEURAL = ["runorm-small", "runorm-medium", "runorm-big"]
 PHRASE = "Тест 5 руб."
 LONG = 300_000
@@ -82,10 +82,11 @@ def cold_commands(args) -> dict:
     found = {
         "python": (python("python", "pass"), None, 10, None),
         "normnorm-main": ([args.nn_main], PHRASE.encode("utf-8"), 10, None),
-        "normnorm-pr2": (python("normnorm-pr2", binding), None, 10, None),
         "ru-normalizr": (python("ru-normalizr", ru), None, 10, None),
         "rutextnorm": (python("rutextnorm", f"import rutextnorm; rutextnorm.normalize_russian({PHRASE!r})"), None, 10, None),
     }
+    if ffi_library(tree).exists():
+        found["normnorm-ffi"] = (python("normnorm-ffi", binding), None, 10, None)
     offline = {"HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
     for system in NEURAL:
         for device in ("cuda", "cpu"):
@@ -128,8 +129,9 @@ def model_bytes(models: Path, repo: str) -> int:
 
 
 def sizes(args) -> dict:
-    found = {"normnorm-main": {"program_bytes": Path(args.nn_main).stat().st_size},
-             "normnorm-pr2": {"program_bytes": ffi_library(Path(args.nn_import)).stat().st_size}}
+    found = {"normnorm-main": {"program_bytes": Path(args.nn_main).stat().st_size}}
+    if ffi_library(Path(args.nn_import)).exists():
+        found["normnorm-ffi"] = {"program_bytes": ffi_library(Path(args.nn_import)).stat().st_size}
     for system, package in (("ru-normalizr", "ru-normalizr"), ("rutextnorm", "rutextnorm"), ("runorm", "runorm")):
         closure = dist_closure(package)
         found[system] = {"packages_bytes": sum(closure.values()),
@@ -162,6 +164,8 @@ def main() -> None:
     chars = sum(len(c["text"]) for c in sample)
     table["_sample"] = {"sentences": len(sample), "chars": chars, "every": step}
 
+    rules = RULES + (["normnorm-ffi"] if ffi_library(Path(args.nn_import)).exists() else [])
+
     def save() -> None:
         write_json(path, table)
 
@@ -169,7 +173,7 @@ def main() -> None:
         run = rust_latency(args.nn_latency, [c["text"] for c in sample], work, "speed_rust", 5)
         table["latency:normnorm-main:cpu"] = summary(run.pop("times"), chars) | run
         save()
-        jobs = [(s, "cpu", 5) for s in RULES] + [(s, d, 1) for s in NEURAL for d in ("cuda", "cpu")]
+        jobs = [(s, "cpu", 5) for s in rules] + [(s, d, 1) for s in NEURAL for d in ("cuda", "cpu")]
         for system, device, passes in jobs:
             data = run_worker(system, inputs, work / "out" / f"speed.{system}.{device}.json", args, device, passes)
             row = summary([r["sec"] for r in data["results"]], chars) | data["meta"]
@@ -188,7 +192,7 @@ def main() -> None:
         save()
         long_inputs = work / "speed_long.json"
         write_json(long_inputs, [{"id": "long", "mode": "plain", "text": text}])
-        for system in RULES:
+        for system in rules:
             data = run_worker(system, long_inputs, work / "out" / f"speed_long.{system}.json", args, "cpu", 3)
             table[f"long:{system}"] = {"chars": LONG, "sec": statistics.median(data["meta"]["passes_sec"]),
                                        "peak_rss_mb": data["meta"]["peak_rss_mb"], "error": data["results"][0]["error"]}

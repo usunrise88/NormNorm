@@ -271,6 +271,40 @@ fn deep_chains_do_not_overflow_the_stack() {
     let _ = n.normalize(&text);
 }
 
+/// A rule that rescans everything before its match makes long documents quadratic: seconds instead of milliseconds.
+#[test]
+fn long_documents_stay_linear() {
+    let n = Normalizer::new();
+    // one long line: page cues, addresses and units are the rules that look around their match
+    let unit = "Он писал (там же, стр. 5) и на стр. 7, д. 3, стр. 1, ток 10 А и 5 кг, штаб 4-й армии. ";
+    let time = |repeats: usize| {
+        let text = unit.repeat(repeats);
+        let start = std::time::Instant::now();
+        let _ = n.normalize(&text);
+        start.elapsed()
+    };
+    let small = time(2_000);
+    let large = time(16_000);
+    // eight times the text: about eight times the time when linear, about sixty-four when quadratic
+    assert!(large < small * 24 + std::time::Duration::from_millis(200), "2000 lines: {small:?}, 16000 lines: {large:?}");
+}
+
+/// A no-break space is two bytes: the orthoepy stage used to cut a word out of the text one byte too early.
+#[test]
+fn multibyte_spaces_do_not_panic_in_the_stages() {
+    let n = Normalizer::with_options(normnorm::Options {
+        orthoepy: normnorm::OrthoepyMode::Full,
+        grammar: normnorm::GrammarMode::Fix,
+        agreement: normnorm::AgreementMode::Fix,
+        ..normnorm::Options::default()
+    });
+    for space in ["\u{a0}", "\u{202f}", "\u{2009}", "\u{3000}"] {
+        let text = format!("abc{space}что{space}его{space}конечно{space}нет{space}5{space}дней.");
+        let r = n.process(&text);
+        assert!(r.text.contains("што"), "{space:?}: {}", r.text);
+    }
+}
+
 struct Lcg(u64);
 
 impl Lcg {

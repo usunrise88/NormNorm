@@ -1,6 +1,6 @@
 """Accuracy on the small reference sets (every one of them is somebody's home set).
 
-python -I accuracy.py --work DIR --nn-main EXE --nn-import TREE --models DIR [--systems a,b] [--device cuda]
+python -I accuracy.py --work DIR --nn-main EXE --models DIR [--systems a,b] [--device cuda]
 """
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import loose, read_json, reference_sets, write_json  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-ALL = ["identity", "normnorm-main", "normnorm-pr2", "ru-normalizr", "rutextnorm", "runorm-small", "runorm-medium", "runorm-big"]
+ALL = ["identity", "normnorm-main", "normnorm-ffi", "ru-normalizr", "rutextnorm", "runorm-small", "runorm-medium", "runorm-big"]
+# "normnorm-ffi" is NormNorm called from Python through its C interface: measured only when named in --systems
 
 
 def run_worker(system, inputs: Path, out: Path, args, device=None, passes=1) -> dict:
@@ -34,9 +35,9 @@ def run_worker(system, inputs: Path, out: Path, args, device=None, passes=1) -> 
 def common_args(a: argparse.ArgumentParser) -> None:
     a.add_argument("--work", required=True)
     a.add_argument("--nn-main", required=True)
-    a.add_argument("--nn-import", required=True)
+    a.add_argument("--nn-import", default=str(HERE.parent), help="NormNorm tree of the \"normnorm-ffi\" system")
     a.add_argument("--models", required=True)
-    a.add_argument("--systems", default=",".join(ALL))
+    a.add_argument("--systems", default=",".join(s for s in ALL if s != "normnorm-ffi"))
     a.add_argument("--device", default="cuda", choices=["cpu", "cuda"], help="device for RUNorm")
 
 

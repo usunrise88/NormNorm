@@ -127,118 +127,6 @@
   "classes": {
    "PLAIN": [
     60569,
-    60382,
-    60389
-   ],
-   "DATE": [
-    1495,
-    1288,
-    1476
-   ],
-   "LETTERS": [
-    1840,
-    488,
-    488
-   ],
-   "CARDINAL": [
-    2380,
-    2022,
-    2221
-   ],
-   "ORDINAL": [
-    427,
-    326,
-    365
-   ],
-   "MEASURE": [
-    294,
-    206,
-    284
-   ],
-   "DECIMAL": [
-    60,
-    50,
-    57
-   ],
-   "DIGIT": [
-    16,
-    15,
-    15
-   ],
-   "TELEPHONE": [
-    89,
-    3,
-    3
-   ],
-   "MONEY": [
-    19,
-    12,
-    13
-   ],
-   "VERBATIM": [
-    120,
-    2,
-    2
-   ],
-   "FRACTION": [
-    23,
-    7,
-    8
-   ],
-   "TIME": [
-    7,
-    1,
-    1
-   ],
-   "ELECTRONIC": [
-    3,
-    0,
-    0
-   ]
-  },
-  "plain": [
-   60394,
-   60254
-  ],
-  "broken": [
-   111,
-   0
-  ],
-  "sentences": {
-   "plain_only": [
-    2665,
-    2646
-   ],
-   "all": [
-    5595,
-    4343
-   ],
-   "with_numbers": [
-    1559,
-    1155
-   ]
-  },
-  "errors": 0,
-  "ci_all": [
-   0.7649687220732797,
-   0.786952636282395
-  ],
-  "run": {
-   "system": "normnorm-main",
-   "device": "cpu",
-   "load_sec": 0.016351800004485995,
-   "passes_sec": [
-    79.54749379609711
-   ],
-   "peak_rss_mb": null,
-   "peak_gpu_mb": null,
-   "torch_threads": null
-  }
- },
- "normnorm-pr2": {
-  "classes": {
-   "PLAIN": [
-    60569,
     60378,
     60385
    ],
@@ -336,13 +224,13 @@
    0.7862377122430741
   ],
   "run": {
-   "system": "normnorm-pr2",
+   "system": "normnorm-main",
    "device": "cpu",
-   "load_sec": 0.023110400012228638,
+   "load_sec": 0.17565249995095655,
    "passes_sec": [
-    0.05874830071115866
+    84.56504139851313
    ],
-   "peak_rss_mb": 30.826496,
+   "peak_rss_mb": null,
    "peak_gpu_mb": null,
    "torch_threads": null
   }

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="246" viewBox="0 0 880 246" role="img" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
 <title>Сравнение нормализаторов на тесте Google</title>
-<desc>NormNorm: число верно 94,0 %, число дословно 83,1 %, предложение целиком 77,6 %, время на предложение 2 мкс; rutextnorm: число верно 92,8 %, число дословно 79,6 %, предложение целиком 80,6 %, время на предложение 0,14 мс; ru-normalizr: число верно 90,0 %, число дословно 79,7 %, предложение целиком 75,1 %, время на предложение 1,5 мс; RUNorm small: число верно 67,5 %, число дословно 57,4 %, предложение целиком 66,6 %, время на предложение 119 мс; RUNorm medium: число верно 65,0 %, число дословно 57,3 %, предложение целиком 68,4 %, время на предложение 193 мс; RUNorm big: число верно 62,8 %, число дословно 55,1 %, предложение целиком 67,0 %, время на предложение 464 мс</desc>
+<desc>NormNorm: число верно 94,3 %, число дословно 83,2 %, предложение целиком 77,6 %, время на предложение 3 мкс; rutextnorm: число верно 92,8 %, число дословно 79,6 %, предложение целиком 80,6 %, время на предложение 0,14 мс; ru-normalizr: число верно 90,0 %, число дословно 79,7 %, предложение целиком 75,1 %, время на предложение 1,5 мс; RUNorm small: число верно 67,5 %, число дословно 57,4 %, предложение целиком 66,6 %, время на предложение 119 мс; RUNorm medium: число верно 65,0 %, число дословно 57,3 %, предложение целиком 68,4 %, время на предложение 193 мс; RUNorm big: число верно 62,8 %, число дословно 55,1 %, предложение целиком 67,0 %, время на предложение 464 мс</desc>
 <rect width="880" height="246" fill="#0d1117"/>
 <text x="120.0" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="end">NormNorm</text>
 <text x="120.0" y="79.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">rutextnorm</text>
@@ -10,8 +10,8 @@
 <text x="120.0" y="183.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="end">RUNorm big</text>
 <text x="132.0" y="20.0" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="start">Число верно, %</text>
 <path stroke="#484f58" stroke-width="1" d="M131.5 36V192"/>
-<path fill="#338ced" d="M132.0 42.0h105.1q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-105.1z"/>
-<text x="247.1" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="start">94,0</text>
+<path fill="#338ced" d="M132.0 42.0h105.4q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-105.4z"/>
+<text x="247.4" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="start">94,3</text>
 <path fill="#656d77" d="M132.0 68.0h103.6q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-103.6z"/>
 <text x="245.6" y="79.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">92,8</text>
 <path fill="#656d77" d="M132.0 94.0h100.4q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-100.4z"/>
@@ -24,8 +24,8 @@
 <text x="210.9" y="183.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">62,8</text>
 <text x="316.0" y="20.0" fill="#e6edf3" font-size="12.5" font-weight="600" text-anchor="start">Число дословно, %</text>
 <path stroke="#484f58" stroke-width="1" d="M315.5 36V192"/>
-<path fill="#338ced" d="M316.0 42.0h92.4q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-92.4z"/>
-<text x="418.4" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="start">83,1</text>
+<path fill="#338ced" d="M316.0 42.0h92.5q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-92.5z"/>
+<text x="418.5" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="start">83,2</text>
 <path fill="#656d77" d="M316.0 68.0h88.3q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-88.3z"/>
 <text x="414.3" y="79.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">79,6</text>
 <path fill="#656d77" d="M316.0 94.0h88.5q4.0 0 4.0 4.0v6.0q0 4.0 -4.0 4.0h-88.5z"/>
@@ -57,8 +57,8 @@
 <text x="742.0" y="205.0" fill="#9198a1" font-size="10.5" font-weight="400" text-anchor="middle">1 мс</text>
 <path stroke="#262c34" stroke-width="1" d="M800.0 36V192"/>
 <text x="800.0" y="205.0" fill="#9198a1" font-size="10.5" font-weight="400" text-anchor="middle">1 с</text>
-<circle cx="690.2" cy="49.0" r="5" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
-<text x="699.2" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="start">2 мкс</text>
+<circle cx="692.0" cy="49.0" r="5" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="701.0" y="53.5" fill="#e6edf3" font-size="12.5" font-weight="700" text-anchor="start">3 мкс</text>
 <circle cx="725.6" cy="75.0" r="5" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
 <text x="734.6" y="79.5" fill="#e6edf3" font-size="12.5" font-weight="400" text-anchor="start">0,14 мс</text>
 <circle cx="745.2" cy="101.0" r="5" fill="#656d77" stroke="#0d1117" stroke-width="2"/>
