@@ -138,7 +138,39 @@ cd crates/normnorm-py && ../../.venv/bin/maturin develop --release && cd ../.. &
 ## Скорость
 
 Один проход по тексту, без `regex`, без аллокаций на неизменённых участках. На наборе из 11 уведомлений (3.6 КБ):
-**≈ 65 мкс** (одно реальное уведомление — ≈ 5 мкс), на крупном тексте (1 МБ) **≈ 55 МБ/с** (один поток, `--release`, Windows 11); бинарник CLI — ~440 КБ.
+**≈ 63 мкс** (одно уведомление — ≈ 5 мкс), на крупном тексте (300 тыс. знаков, 0,5 МБ) **≈ 60 МБ/с** (один поток,
+`--release`, i7-12700H, Windows 11); бинарник CLI — ~0,8 МБ.
+
+## Сравнение с другими нормализаторами
+
+Замеры от 2026-12-03 на тесте Google (русская часть данных [Sproat & Jaitly](https://arxiv.org/abs/1611.00068):
+Википедия, 6 811 предложений); делал автор NormNorm. NormNorm — `main`, этапы grammar и orthoepy выключены.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/benchmark-dark.svg">
+  <img src="docs/images/benchmark-light.svg" width="880" alt="График сравнения на тесте Google. Верное значение числа: NormNorm 94,0 %, rutextnorm 92,8 %, ru-normalizr 90,0 %, RUNorm 62,8–67,5 %. Предложения целиком: впереди rutextnorm, 80,6 % против 77,6 % у NormNorm. Медиана на предложение: NormNorm 2 мкс, остальные от 0,14 до 464 мс. Все значения — в таблице ниже.">
+</picture>
+
+| Система | Числа: то же значение | Числа: та же форма | Предложения целиком | Медиана на предложение, CPU | На диске |
+|---|---:|---:|---:|---:|---|
+| **NormNorm** | **94,0 %** | **83,1 %** | 77,6 % | **0,002 мс** | 0,8 МБ |
+| [rutextnorm](https://github.com/shigabeev/russian_tts_normalization) 2.1.0 | 92,8 % | 79,6 % | **80,6 %** | 0,14 мс | 0,08 МБ и Python |
+| [ru-normalizr](https://github.com/NickZaitsev/ru-normalizr) 1.3.0 | 90,0 % | 79,7 % | 75,1 % | 1,5 мс | 31 МБ и Python |
+| [RUNorm](https://github.com/Den4ikAI/runorm) small | 67,5 % | 57,4 % | 66,6 % | 119 мс (GPU: 64) | 4,3 ГБ пакетов и 0,26 ГБ весов |
+| RUNorm medium | 65,0 % | 57,3 % | 68,4 % | 193 мс (GPU: 79) | то же и 0,51 ГБ весов |
+| RUNorm big | 62,8 % | 55,1 % | 67,0 % | 464 мс (GPU: 154) | то же и 1,71 ГБ весов |
+
+* «Та же форма» — число прочитано теми же словами, что в эталоне; «то же значение» — падеж и род могут отличаться.
+  Эталон машинный и местами неверен.
+* rutextnorm настраивался на этом эталоне, NormNorm — нет. По предложениям целиком rutextnorm впереди, а среди
+  предложений, где кроме слов есть только числа, впереди NormNorm: 74,1 % против 70,9 %.
+* NormNorm уступает в порядковых числительных и дробях (дробей в тесте всего 23); есть известные пробелы с римскими
+  цифрами и годами.
+* NormNorm вызывался как библиотека Rust, остальные — из Python. «На диске» без самого интерпретатора.
+* На своих собственных наборах тестов каждый нормализатор выглядит гораздо лучше, поэтому здесь они не приводятся.
+
+Полные таблицы, интервалы, память, холодный старт и оговорки — в [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md);
+как повторить — в [bench/](bench/README.md).
 
 ## Качество
 
@@ -159,10 +191,24 @@ crates/normnorm/        библиотека: engine.rs (контекст и п�
 crates/normnorm-cli/    бинарник `normnorm`
 crates/normnorm-py/     колесо Python `normnorm` (PyO3, maturin; не входит в `cargo build` по умолчанию)
 tests/golden/           эталонные пары «вход / ожидаемый выход»
+bench/                  замеры против других нормализаторов и график для этого README
 docs/DESIGN.md          архитектура, решения, дорожная карта
 ```
 
 Подробности и план (FST-морфология, нейросетевой fallback RUNorm, ударения) — в [docs/DESIGN.md](docs/DESIGN.md).
+
+## Откуда взяты идеи и данные
+
+| Проект | Лицензия | Что взято |
+|---|---|---|
+| [rutextnorm](https://github.com/shigabeev/russian_tts_normalization) | MIT | идеи и списки сокращений; после сравнения прогонами — правила: годы без «одна тысяча», «во втором», ГБ, ТБ, Мбит/с, л.с., «+» и «=», «2-х пицц» |
+| [RUNorm](https://github.com/Den4ikAI/runorm) | Apache-2.0 | то же сравнение прогонами; сама модель — кандидат в необязательный нейросетевой fallback, в коде её нет |
+| [NeMo Text Processing](https://github.com/NVIDIA/NeMo-text-processing) | Apache-2.0 | идеи и списки сокращений |
+| [Petrovich](https://github.com/petrovich/petrovich-rules) | MIT | правила склонения ФИО, переписанные суффиксными правилами в `names.rs` |
+| [damga](https://github.com/mihu-ai/damga) | Apache-2.0 | тестовые пары (`tests/golden/damga3.txt`), по которым исправлялись правила |
+| [ru-normalizr](https://github.com/NickZaitsev/ru-normalizr) | MIT | наборы тестов, часть словаря латиницы, перечень единиц СИ — в [PR #2](https://github.com/usunrise88/NormNorm/pull/2), в `main` ещё не влиты |
+
+Орфоэпический словарь (`data/orthoepy.tsv`) составлен для проекта по Аванесову и орфоэпическим словарям.
 
 ## Известные ограничения (MVP)
 

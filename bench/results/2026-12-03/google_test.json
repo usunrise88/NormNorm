@@ -1,0 +1,910 @@
+{
+ "_data": {
+  "shard": "output-00099-of-00100",
+  "max_lines": 100007,
+  "sentences": 6811,
+  "tokens": {
+   "scored": 67344,
+   "silent": 21291,
+   "latin": 4238,
+   "unusable": 212,
+   "broken": 111
+  }
+ },
+ "identity": {
+  "classes": {
+   "PLAIN": [
+    60569,
+    60445,
+    60445
+   ],
+   "DATE": [
+    1495,
+    0,
+    0
+   ],
+   "LETTERS": [
+    1840,
+    864,
+    864
+   ],
+   "CARDINAL": [
+    2380,
+    0,
+    0
+   ],
+   "ORDINAL": [
+    427,
+    0,
+    0
+   ],
+   "MEASURE": [
+    294,
+    0,
+    0
+   ],
+   "DECIMAL": [
+    60,
+    1,
+    1
+   ],
+   "DIGIT": [
+    16,
+    0,
+    0
+   ],
+   "TELEPHONE": [
+    89,
+    0,
+    0
+   ],
+   "MONEY": [
+    19,
+    0,
+    0
+   ],
+   "VERBATIM": [
+    120,
+    0,
+    0
+   ],
+   "FRACTION": [
+    23,
+    0,
+    0
+   ],
+   "TIME": [
+    7,
+    0,
+    0
+   ],
+   "ELECTRONIC": [
+    3,
+    0,
+    0
+   ]
+  },
+  "plain": [
+   60394,
+   60382
+  ],
+  "broken": [
+   111,
+   0
+  ],
+  "sentences": {
+   "plain_only": [
+    2665,
+    2665
+   ],
+   "all": [
+    5595,
+    3161
+   ],
+   "with_numbers": [
+    1559,
+    0
+   ]
+  },
+  "errors": 0,
+  "ci_all": [
+   0.5517426273458444,
+   0.5776586237712243
+  ],
+  "run": {
+   "system": "identity",
+   "device": "cpu",
+   "load_sec": 3.600027412176132e-06,
+   "passes_sec": [
+    0.0009432995575480163
+   ],
+   "peak_rss_mb": 24.9856,
+   "peak_gpu_mb": null,
+   "torch_threads": null
+  }
+ },
+ "normnorm-main": {
+  "classes": {
+   "PLAIN": [
+    60569,
+    60382,
+    60389
+   ],
+   "DATE": [
+    1495,
+    1288,
+    1476
+   ],
+   "LETTERS": [
+    1840,
+    488,
+    488
+   ],
+   "CARDINAL": [
+    2380,
+    2022,
+    2221
+   ],
+   "ORDINAL": [
+    427,
+    326,
+    365
+   ],
+   "MEASURE": [
+    294,
+    206,
+    284
+   ],
+   "DECIMAL": [
+    60,
+    50,
+    57
+   ],
+   "DIGIT": [
+    16,
+    15,
+    15
+   ],
+   "TELEPHONE": [
+    89,
+    3,
+    3
+   ],
+   "MONEY": [
+    19,
+    12,
+    13
+   ],
+   "VERBATIM": [
+    120,
+    2,
+    2
+   ],
+   "FRACTION": [
+    23,
+    7,
+    8
+   ],
+   "TIME": [
+    7,
+    1,
+    1
+   ],
+   "ELECTRONIC": [
+    3,
+    0,
+    0
+   ]
+  },
+  "plain": [
+   60394,
+   60254
+  ],
+  "broken": [
+   111,
+   0
+  ],
+  "sentences": {
+   "plain_only": [
+    2665,
+    2646
+   ],
+   "all": [
+    5595,
+    4343
+   ],
+   "with_numbers": [
+    1559,
+    1155
+   ]
+  },
+  "errors": 0,
+  "ci_all": [
+   0.7649687220732797,
+   0.786952636282395
+  ],
+  "run": {
+   "system": "normnorm-main",
+   "device": "cpu",
+   "load_sec": 0.016351800004485995,
+   "passes_sec": [
+    79.54749379609711
+   ],
+   "peak_rss_mb": null,
+   "peak_gpu_mb": null,
+   "torch_threads": null
+  }
+ },
+ "normnorm-pr2": {
+  "classes": {
+   "PLAIN": [
+    60569,
+    60378,
+    60385
+   ],
+   "DATE": [
+    1495,
+    1291,
+    1479
+   ],
+   "LETTERS": [
+    1840,
+    489,
+    489
+   ],
+   "CARDINAL": [
+    2380,
+    2011,
+    2207
+   ],
+   "ORDINAL": [
+    427,
+    332,
+    387
+   ],
+   "MEASURE": [
+    294,
+    209,
+    286
+   ],
+   "DECIMAL": [
+    60,
+    50,
+    57
+   ],
+   "DIGIT": [
+    16,
+    15,
+    15
+   ],
+   "TELEPHONE": [
+    89,
+    5,
+    5
+   ],
+   "MONEY": [
+    19,
+    12,
+    13
+   ],
+   "VERBATIM": [
+    120,
+    2,
+    2
+   ],
+   "FRACTION": [
+    23,
+    7,
+    8
+   ],
+   "TIME": [
+    7,
+    1,
+    1
+   ],
+   "ELECTRONIC": [
+    3,
+    0,
+    0
+   ]
+  },
+  "plain": [
+   60394,
+   60250
+  ],
+  "broken": [
+   111,
+   0
+  ],
+  "sentences": {
+   "plain_only": [
+    2665,
+    2646
+   ],
+   "all": [
+    5595,
+    4342
+   ],
+   "with_numbers": [
+    1559,
+    1154
+   ]
+  },
+  "errors": 0,
+  "ci_all": [
+   0.7647899910634495,
+   0.7862377122430741
+  ],
+  "run": {
+   "system": "normnorm-pr2",
+   "device": "cpu",
+   "load_sec": 0.023110400012228638,
+   "passes_sec": [
+    0.05874830071115866
+   ],
+   "peak_rss_mb": 30.826496,
+   "peak_gpu_mb": null,
+   "torch_threads": null
+  }
+ },
+ "ru-normalizr": {
+  "classes": {
+   "PLAIN": [
+    60569,
+    60157,
+    60169
+   ],
+   "DATE": [
+    1495,
+    1286,
+    1468
+   ],
+   "LETTERS": [
+    1840,
+    199,
+    199
+   ],
+   "CARDINAL": [
+    2380,
+    1841,
+    2005
+   ],
+   "ORDINAL": [
+    427,
+    352,
+    404
+   ],
+   "MEASURE": [
+    294,
+    208,
+    276
+   ],
+   "DECIMAL": [
+    60,
+    47,
+    55
+   ],
+   "DIGIT": [
+    16,
+    0,
+    0
+   ],
+   "TELEPHONE": [
+    89,
+    3,
+    3
+   ],
+   "MONEY": [
+    19,
+    10,
+    12
+   ],
+   "VERBATIM": [
+    120,
+    55,
+    56
+   ],
+   "FRACTION": [
+    23,
+    7,
+    15
+   ],
+   "TIME": [
+    7,
+    0,
+    0
+   ],
+   "ELECTRONIC": [
+    3,
+    0,
+    0
+   ]
+  },
+  "plain": [
+   60394,
+   60152
+  ],
+  "broken": [
+   111,
+   0
+  ],
+  "sentences": {
+   "plain_only": [
+    2665,
+    2632
+   ],
+   "all": [
+    5595,
+    4202
+   ],
+   "with_numbers": [
+    1559,
+    1119
+   ]
+  },
+  "errors": 0,
+  "ci_all": [
+   0.7394101876675603,
+   0.7621090259159964
+  ],
+  "run": {
+   "system": "ru-normalizr",
+   "device": "cpu",
+   "load_sec": 0.30615099996794015,
+   "passes_sec": [
+    44.853529204963706
+   ],
+   "peak_rss_mb": 174.358528,
+   "peak_gpu_mb": null,
+   "torch_threads": null
+  }
+ },
+ "rutextnorm": {
+  "classes": {
+   "PLAIN": [
+    60569,
+    60387,
+    60391
+   ],
+   "DATE": [
+    1495,
+    1296,
+    1481
+   ],
+   "LETTERS": [
+    1840,
+    748,
+    748
+   ],
+   "CARDINAL": [
+    2380,
+    1982,
+    2246
+   ],
+   "ORDINAL": [
+    427,
+    225,
+    285
+   ],
+   "MEASURE": [
+    294,
+    166,
+    258
+   ],
+   "DECIMAL": [
+    60,
+    43,
+    55
+   ],
+   "DIGIT": [
+    16,
+    15,
+    15
+   ],
+   "TELEPHONE": [
+    89,
+    6,
+    6
+   ],
+   "MONEY": [
+    19,
+    11,
+    12
+   ],
+   "VERBATIM": [
+    120,
+    120,
+    120
+   ],
+   "FRACTION": [
+    23,
+    17,
+    21
+   ],
+   "TIME": [
+    7,
+    5,
+    6
+   ],
+   "ELECTRONIC": [
+    3,
+    0,
+    0
+   ]
+  },
+  "plain": [
+   60394,
+   60382
+  ],
+  "broken": [
+   111,
+   109
+  ],
+  "sentences": {
+   "plain_only": [
+    2665,
+    2662
+   ],
+   "all": [
+    5595,
+    4512
+   ],
+   "with_numbers": [
+    1559,
+    1106
+   ]
+  },
+  "errors": 0,
+  "ci_all": [
+   0.7958891867739053,
+   0.8160857908847186
+  ],
+  "run": {
+   "system": "rutextnorm",
+   "device": "cpu",
+   "load_sec": 0.009764399961568415,
+   "passes_sec": [
+    1.0904145991662517
+   ],
+   "peak_rss_mb": 27.385856,
+   "peak_gpu_mb": null,
+   "torch_threads": null
+  }
+ },
+ "runorm-small": {
+  "classes": {
+   "PLAIN": [
+    60569,
+    59886,
+    59926
+   ],
+   "DATE": [
+    1495,
+    770,
+    919
+   ],
+   "LETTERS": [
+    1840,
+    274,
+    287
+   ],
+   "CARDINAL": [
+    2380,
+    1600,
+    1770
+   ],
+   "ORDINAL": [
+    427,
+    177,
+    250
+   ],
+   "MEASURE": [
+    294,
+    120,
+    191
+   ],
+   "DECIMAL": [
+    60,
+    27,
+    34
+   ],
+   "DIGIT": [
+    16,
+    0,
+    0
+   ],
+   "TELEPHONE": [
+    89,
+    6,
+    6
+   ],
+   "MONEY": [
+    19,
+    7,
+    9
+   ],
+   "VERBATIM": [
+    120,
+    20,
+    20
+   ],
+   "FRACTION": [
+    23,
+    0,
+    1
+   ],
+   "TIME": [
+    7,
+    0,
+    1
+   ],
+   "ELECTRONIC": [
+    3,
+    0,
+    0
+   ]
+  },
+  "plain": [
+   60394,
+   59860
+  ],
+  "broken": [
+   111,
+   7
+  ],
+  "sentences": {
+   "plain_only": [
+    2665,
+    2514
+   ],
+   "all": [
+    5595,
+    3727
+   ],
+   "with_numbers": [
+    1559,
+    793
+   ]
+  },
+  "errors": 0,
+  "ci_all": [
+   0.6529043789097408,
+   0.6779267202859696
+  ],
+  "run": {
+   "system": "runorm-small",
+   "device": "cuda",
+   "load_sec": 6.306338099995628,
+   "passes_sec": [
+    695.4021662967862
+   ],
+   "peak_rss_mb": 1472.507904,
+   "peak_gpu_mb": 526.385152,
+   "torch_threads": 14
+  }
+ },
+ "runorm-medium": {
+  "classes": {
+   "PLAIN": [
+    60569,
+    59899,
+    59910
+   ],
+   "DATE": [
+    1495,
+    905,
+    1016
+   ],
+   "LETTERS": [
+    1840,
+    358,
+    369
+   ],
+   "CARDINAL": [
+    2380,
+    1340,
+    1495
+   ],
+   "ORDINAL": [
+    427,
+    271,
+    317
+   ],
+   "MEASURE": [
+    294,
+    145,
+    188
+   ],
+   "DECIMAL": [
+    60,
+    23,
+    30
+   ],
+   "DIGIT": [
+    16,
+    0,
+    0
+   ],
+   "TELEPHONE": [
+    89,
+    3,
+    3
+   ],
+   "MONEY": [
+    19,
+    9,
+    9
+   ],
+   "VERBATIM": [
+    120,
+    6,
+    6
+   ],
+   "FRACTION": [
+    23,
+    0,
+    1
+   ],
+   "TIME": [
+    7,
+    3,
+    4
+   ],
+   "ELECTRONIC": [
+    3,
+    0,
+    0
+   ]
+  },
+  "plain": [
+   60394,
+   59850
+  ],
+  "broken": [
+   111,
+   44
+  ],
+  "sentences": {
+   "plain_only": [
+    2665,
+    2525
+   ],
+   "all": [
+    5595,
+    3826
+   ],
+   "with_numbers": [
+    1559,
+    858
+   ]
+  },
+  "errors": 0,
+  "ci_all": [
+   0.671313672922252,
+   0.696514745308311
+  ],
+  "run": {
+   "system": "runorm-medium",
+   "device": "cuda",
+   "load_sec": 5.390974500041921,
+   "passes_sec": [
+    808.5374218013021
+   ],
+   "peak_rss_mb": 2126.446592,
+   "peak_gpu_mb": 1115.684864,
+   "torch_threads": 14
+  }
+ },
+ "runorm-big": {
+  "classes": {
+   "PLAIN": [
+    60569,
+    59860,
+    59873
+   ],
+   "DATE": [
+    1495,
+    868,
+    963
+   ],
+   "LETTERS": [
+    1840,
+    186,
+    188
+   ],
+   "CARDINAL": [
+    2380,
+    1308,
+    1458
+   ],
+   "ORDINAL": [
+    427,
+    252,
+    307
+   ],
+   "MEASURE": [
+    294,
+    135,
+    191
+   ],
+   "DECIMAL": [
+    60,
+    22,
+    25
+   ],
+   "DIGIT": [
+    16,
+    0,
+    0
+   ],
+   "TELEPHONE": [
+    89,
+    4,
+    4
+   ],
+   "MONEY": [
+    19,
+    8,
+    9
+   ],
+   "VERBATIM": [
+    120,
+    17,
+    17
+   ],
+   "FRACTION": [
+    23,
+    0,
+    1
+   ],
+   "TIME": [
+    7,
+    1,
+    2
+   ],
+   "ELECTRONIC": [
+    3,
+    0,
+    0
+   ]
+  },
+  "plain": [
+   60394,
+   59816
+  ],
+  "broken": [
+   111,
+   51
+  ],
+  "sentences": {
+   "plain_only": [
+    2665,
+    2541
+   ],
+   "all": [
+    5595,
+    3750
+   ],
+   "with_numbers": [
+    1559,
+    817
+   ]
+  },
+  "errors": 0,
+  "ci_all": [
+   0.6577301161751564,
+   0.682573726541555
+  ],
+  "run": {
+   "system": "runorm-big",
+   "device": "cuda",
+   "load_sec": 6.931947100034449,
+   "passes_sec": [
+    1482.9052846015547
+   ],
+   "peak_rss_mb": 5582.340096,
+   "peak_gpu_mb": 3714.056192,
+   "torch_threads": 14
+  }
+ }
+}
