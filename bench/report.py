@@ -12,7 +12,7 @@ from google import CONVENTIONAL, NUMERIC  # noqa: E402
 
 NAMES = {"identity": "без нормализации", "normnorm-main": "NormNorm", "normnorm-ffi": "NormNorm из Python",
          "ru-normalizr": "ru-normalizr", "rutextnorm": "rutextnorm", "runorm-small": "RUNorm small",
-         "runorm-medium": "RUNorm medium", "runorm-big": "RUNorm big"}
+         "runorm-medium": "RUNorm medium", "runorm-big": "RUNorm big", "saarus72": "saarus72"}
 
 
 def num(x: float, digits: int = 1) -> str:
@@ -88,11 +88,12 @@ def speed_tables(t: dict) -> str:
         if not key.startswith("latency:"):
             continue
         _, system, device = key.split(":")
-        rows.append([NAMES[system], "GPU" if device == "cuda" else "CPU", num(r["p50_ms"], 3), num(r["p95_ms"], 3),
+        place = "CPU" if device == "cpu" else "GPU" + (f", {r['dtype']}" if r.get("dtype") not in (None, "float32") else "")
+        rows.append([NAMES[system], place, num(r["p50_ms"], 3), num(r["mean_ms"], 3), num(r["p95_ms"], 3),
                      num(r["chars_per_sec"], 0), num(r["load_sec"], 2), num(r["peak_rss_mb"] or 0, 0),
                      num(r["peak_gpu_mb"], 0) if r.get("peak_gpu_mb") else "—"])
     out = [f"Выборка: {t['_sample']}\n",
-           table(["Система", "Где", "p50, мс", "p95, мс", "знаков/с", "загрузка, с", "пик ОЗУ, МБ", "пик видеопамяти, МБ"], rows)]
+           table(["Система", "Где", "p50, мс", "среднее, мс", "p95, мс", "знаков/с", "загрузка, с", "пик ОЗУ, МБ", "пик видеопамяти, МБ"], rows)]
     rows = [[NAMES[k.split(":", 1)[1]], num(r["sec"], 3), num(r["chars"] / r["sec"] / 1e6, 2), num(r["peak_rss_mb"], 0)]
             for k, r in t.items() if k.startswith("long:")]
     out += ["\nОдин длинный текст\n", table(["Система", "с", "млн знаков/с", "пик ОЗУ, МБ"], rows)]
