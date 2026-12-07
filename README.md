@@ -326,29 +326,39 @@ cd crates/normnorm-py && ../../.venv/bin/maturin develop --release && cd ../..
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/benchmark-dark.svg">
-  <img src="docs/images/benchmark-light.svg" width="880" alt="Тест Google. Число верно: NormNorm 94,3 %, rutextnorm 92,8 %, ru-normalizr 90,0 %, RUNorm 62,8–67,5 %. Предложение целиком: rutextnorm 80,6 %, NormNorm 77,6 %. Время на предложение: NormNorm 3 мкс, остальные от 0,14 до 464 мс.">
+  <img src="docs/images/benchmark-light.svg" width="880" alt="Тест Google. Число верно: NormNorm 94,3 %, rutextnorm 92,8 %, ru-normalizr 90,0 %, saarus72 68,5 %, RUNorm 62,8–67,5 %. Предложение целиком: rutextnorm 80,6 %, NormNorm 77,6 %, ru-normalizr 75,1 %, saarus72 74,3 %. Среднее время на предложение: NormNorm 4 мкс, остальные от 0,15 до 723 мс.">
 </picture>
 
 * Данные: русский тест [Google Text Normalization](https://arxiv.org/abs/1611.00068), 6 811 предложений из Википедии.
-  Эталон получен автоматически и содержит ошибки. Замеры от 2026-12-03 выполнены автором NormNorm.
+  Эталон получен автоматически и содержит ошибки. Замеры выполнены автором NormNorm 2026-12-03, saarus72 —
+  2026-12-07.
 * «Число верно» — значение названо правильно, падеж и род могут отличаться; «дословно» — слова совпадают с эталоном.
 * У NormNorm включено только ядро, вызов из Rust; остальные системы вызываются из Python.
 * rutextnorm настраивался на этом эталоне. На предложениях, где кроме слов есть только числа: NormNorm 74,0 %,
   rutextnorm 70,9 %.
-* NormNorm уступает на порядковых числительных (дословно 77,8 % против 82,4 % у ru-normalizr), дробях (30,4 % против
-  73,9 % у rutextnorm, 23 примера) и времени (7 примеров).
+* [saarus72](https://huggingface.co/saarus72/russian_text_normalizer) вызывалась так же, как в демо автора. Дообучалась
+  она в том числе на данных конкурса Kaggle из того же корпуса, пересечение с тестом не проверялось. Сильна на
+  количественных и порядковых числительных (дословно 88,3 % и 84,5 %), слаба на датах (33,4 %) и величинах с единицами
+  (17,7 %).
+* NormNorm уступает на порядковых числительных (дословно 77,8 % против 84,5 % у saarus72 и 82,4 % у ru-normalizr),
+  количественных (84,5 % против 88,3 % у saarus72), дробях (30,4 % против 95,7 % у saarus72 и 73,9 % у rutextnorm,
+  23 примера) и времени (7 примеров).
 
 <details>
 <summary>Таблица: версии, время на GPU, размер на диске</summary>
 
-| Система | Версия | Число верно, % | Число дословно, % | Предложение целиком, % | Время: CPU (GPU) | На диске |
+| Система | Версия | Число верно, % | Число дословно, % | Предложение целиком, % | Среднее время: CPU (GPU) | На диске |
 |---|---|---:|---:|---:|---:|---|
-| NormNorm | 0.2.0 | **94,3** | **83,2** | 77,6 | **3 мкс** | 4,6 МБ |
-| [rutextnorm](https://github.com/shigabeev/russian_tts_normalization) | 2.1.0 | 92,8 | 79,6 | **80,6** | 0,14 мс | 0,08 МБ + Python |
+| NormNorm | 0.2.0 | **94,3** | **83,2** | 77,6 | **4 мкс** | 4,6 МБ |
+| [rutextnorm](https://github.com/shigabeev/russian_tts_normalization) | 2.1.0 | 92,8 | 79,6 | **80,6** | 0,15 мс | 0,08 МБ + Python |
 | [ru-normalizr](https://github.com/NickZaitsev/ru-normalizr) | 1.3.0 | 90,0 | 79,7 | 75,1 | 1,5 мс | 31 МБ + Python |
-| [RUNorm](https://github.com/Den4ikAI/runorm) small | 1.1 | 67,5 | 57,4 | 66,6 | 119 мс (64) | пакеты 4,3 ГБ + веса 0,26 ГБ |
-| RUNorm medium | 1.1 | 65,0 | 57,3 | 68,4 | 193 мс (79) | пакеты 4,3 ГБ + веса 0,51 ГБ |
-| RUNorm big | 1.1 | 62,8 | 55,1 | 67,0 | 464 мс (154) | пакеты 4,3 ГБ + веса 1,71 ГБ |
+| [saarus72](https://huggingface.co/saarus72/russian_text_normalizer) | `9ddc315` | 68,5 | 65,6 | 74,3 | 616 мс (204) | пакеты 4,3 ГБ + веса 3,29 ГБ |
+| [RUNorm](https://github.com/Den4ikAI/runorm) small | 1.1 | 67,5 | 57,4 | 66,6 | 183 мс (110) | пакеты 4,3 ГБ + веса 0,26 ГБ |
+| RUNorm medium | 1.1 | 65,0 | 57,3 | 68,4 | 319 мс (123) | пакеты 4,3 ГБ + веса 0,51 ГБ |
+| RUNorm big | 1.1 | 62,8 | 55,1 | 67,0 | 723 мс (229) | пакеты 4,3 ГБ + веса 1,71 ГБ |
+
+Время saarus72 — лучший из пяти прогонов на занятом компьютере, на GPU она работала в bfloat16;
+[подробности в отчёте](docs/BENCHMARK_REPORT.md#скорость-и-память).
 
 </details>
 
@@ -412,6 +422,7 @@ docs/                   архитектура, встраивание, отчё
 | [Petrovich](https://github.com/petrovich/petrovich-rules) | MIT | правила склонения ФИО |
 | [damga](https://github.com/mihu-ai/damga) | Apache-2.0 | тестовые пары |
 | [RUNorm](https://github.com/Den4ikAI/runorm) | Apache-2.0 | только сравнение, в коде не используется |
+| [saarus72/russian_text_normalizer](https://huggingface.co/saarus72/russian_text_normalizer) | Apache-2.0 | только сравнение; код его демо замерщик скачивает, а не копирует |
 
 Орфоэпический словарь составлен для проекта по Аванесову и орфоэпическим словарям.
 

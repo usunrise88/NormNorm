@@ -3,7 +3,8 @@
 python -I speed.py --work DIR --inputs sentences.json --nn-main EXE --nn-latency EXE --models DIR
 
 `--inputs` is a file of the worker's input format (google.py leaves `google_test_inputs.json` in its work directory);
-every k-th sentence of it makes the sample. `--nn-latency` is the binary of `bench/latency`.
+every k-th sentence of it makes the sample. `--nn-latency` is the binary of `bench/latency`. With `--systems` only
+those are measured, and their figures are added to the ones already in speed.json.
 """
 from __future__ import annotations
 
@@ -17,12 +18,14 @@ from importlib import metadata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import saarus  # noqa: E402
 from accuracy import common_args, run_worker  # noqa: E402
 from common import read_json, write_json  # noqa: E402
 from worker import ffi_library, peak_rss_mb  # noqa: E402
 
 RULES = ["ru-normalizr", "rutextnorm"]
-NEURAL = ["runorm-small", "runorm-medium", "runorm-big"]
+RUNORM = ["runorm-small", "runorm-medium", "runorm-big"]
+NEURAL = [*RUNORM, "saarus72"]
 PHRASE = "Тест 5 руб."
 LONG = 300_000
 
@@ -88,10 +91,17 @@ def cold_commands(args) -> dict:
     if ffi_library(tree).exists():
         found["normnorm-ffi"] = (python("normnorm-ffi", binding), None, 10, None)
     offline = {"HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
+    models = str(Path(args.models).resolve())
     for system in NEURAL:
         for device in ("cuda", "cpu"):
-            code = (f"from runorm import RUNorm; m=RUNorm(); m.load(model_size={system.split('-')[1]!r}, "
-                    f"device={device!r}, workdir={str(Path(args.models).resolve())!r}); m.norm({PHRASE!r})")
+            if system == "saarus72":
+                dtype = args.gpu_dtype if device == "cuda" else "float32"
+                code = (f"import argparse,sys; sys.path.insert(0,{str(Path(__file__).resolve().parent)!r}); import saarus; "
+                        f"a=argparse.Namespace(models={models!r}, device={device!r}, dtype={dtype!r}); "
+                        f"saarus.system(saarus.DEMO_MAX_NEW_TOKENS)(a)('plain', {PHRASE!r})")
+            else:
+                code = (f"from runorm import RUNorm; m=RUNorm(); m.load(model_size={system.split('-')[1]!r}, "
+                        f"device={device!r}, workdir={models!r}); m.norm({PHRASE!r})")
             env = offline | ({"CUDA_VISIBLE_DEVICES": ""} if device == "cpu" else {})
             found[f"{system}:{device}"] = (python(f"{system}:{device}", code), None, 3, env)
     return found
@@ -128,18 +138,33 @@ def model_bytes(models: Path, repo: str) -> int:
     raise FileNotFoundError(repo)
 
 
-def sizes(args) -> dict:
-    found = {"normnorm-main": {"program_bytes": Path(args.nn_main).stat().st_size}}
-    if ffi_library(Path(args.nn_import)).exists():
+def installed(*packages: str) -> dict:
+    closure = {}
+    for package in packages:
+        closure |= dist_closure(package)
+    return {"packages_bytes": sum(closure.values()), "largest": sorted(closure.items(), key=lambda x: -x[1])[:5],
+            "packages": len(closure)}
+
+
+def sizes(args, wanted) -> dict:
+    found = {}
+    if wanted("normnorm-main"):
+        found["normnorm-main"] = {"program_bytes": Path(args.nn_main).stat().st_size}
+    if wanted("normnorm-ffi") and ffi_library(Path(args.nn_import)).exists():
         found["normnorm-ffi"] = {"program_bytes": ffi_library(Path(args.nn_import)).stat().st_size}
-    for system, package in (("ru-normalizr", "ru-normalizr"), ("rutextnorm", "rutextnorm"), ("runorm", "runorm")):
-        closure = dist_closure(package)
-        found[system] = {"packages_bytes": sum(closure.values()),
-                         "largest": sorted(closure.items(), key=lambda x: -x[1])[:5], "packages": len(closure)}
+    for system in RULES:
+        if wanted(system):
+            found[system] = installed(system)
     models = Path(args.models)
-    shared = model_bytes(models, "RUNorm-tagger") + model_bytes(models, "RUNorm-kirillizator")
-    for system in NEURAL:
-        found[system] = {"weights_bytes": shared + model_bytes(models, f"RUNorm-normalizer-{system.split('-')[1]}")}
+    if any(map(wanted, RUNORM)):
+        found["runorm"] = installed("runorm")
+        shared = model_bytes(models, "RUNorm-tagger") + model_bytes(models, "RUNorm-kirillizator")
+        for system in filter(wanted, RUNORM):
+            found[system] = {"weights_bytes": shared + model_bytes(models, f"RUNorm-normalizer-{system.split('-')[1]}")}
+    if wanted("saarus72"):
+        weights = (saarus.folder(args.models) / "model").iterdir()
+        found["saarus72"] = installed("torch", "transformers") | {
+            "weights_bytes": sum(p.stat().st_size for p in weights if p.is_file())}
     return found
 
 
@@ -150,7 +175,12 @@ def main() -> None:
     a.add_argument("--nn-latency", required=True)
     a.add_argument("--sample", type=int, default=500)
     a.add_argument("--only", default="", help="comma-separated parts: latency,long,cold,sizes")
+    a.set_defaults(systems="")
     args = a.parse_args()
+    chosen = set(filter(None, args.systems.split(",")))
+
+    def wanted(system: str) -> bool:
+        return not chosen or system in chosen
     parts = set(filter(None, args.only.split(","))) or {"latency", "long", "cold", "sizes"}
     work = Path(args.work)
     path = work / "speed.json"
@@ -170,11 +200,12 @@ def main() -> None:
         write_json(path, table)
 
     if "latency" in parts:
-        run = rust_latency(args.nn_latency, [c["text"] for c in sample], work, "speed_rust", 5)
-        table["latency:normnorm-main:cpu"] = summary(run.pop("times"), chars) | run
-        save()
+        if wanted("normnorm-main"):
+            run = rust_latency(args.nn_latency, [c["text"] for c in sample], work, "speed_rust", 5)
+            table["latency:normnorm-main:cpu"] = summary(run.pop("times"), chars) | run
+            save()
         jobs = [(s, "cpu", 5) for s in rules] + [(s, d, 1) for s in NEURAL for d in ("cuda", "cpu")]
-        for system, device, passes in jobs:
+        for system, device, passes in [j for j in jobs if wanted(j[0])]:
             data = run_worker(system, inputs, work / "out" / f"speed.{system}.{device}.json", args, device, passes)
             row = summary([r["sec"] for r in data["results"]], chars) | data["meta"]
             row["errors"] = sum(r["error"] is not None for r in data["results"])
@@ -187,12 +218,14 @@ def main() -> None:
         while len(text) < LONG:
             text += " ".join(c["text"] for c in sample) + " "
         text = text[:LONG]
-        run = rust_latency(args.nn_latency, [text], work, "speed_long_rust", 5)
-        table["long:normnorm-main"] = {"chars": LONG, "sec": statistics.median(run["passes_sec"]), "peak_rss_mb": run["peak_rss_mb"]}
-        save()
+        if wanted("normnorm-main"):
+            run = rust_latency(args.nn_latency, [text], work, "speed_long_rust", 5)
+            table["long:normnorm-main"] = {"chars": LONG, "sec": statistics.median(run["passes_sec"]),
+                                           "peak_rss_mb": run["peak_rss_mb"]}
+            save()
         long_inputs = work / "speed_long.json"
         write_json(long_inputs, [{"id": "long", "mode": "plain", "text": text}])
-        for system in rules:
+        for system in filter(wanted, rules):
             data = run_worker(system, long_inputs, work / "out" / f"speed_long.{system}.json", args, "cpu", 3)
             table[f"long:{system}"] = {"chars": LONG, "sec": statistics.median(data["meta"]["passes_sec"]),
                                        "peak_rss_mb": data["meta"]["peak_rss_mb"], "error": data["results"][0]["error"]}
@@ -201,12 +234,14 @@ def main() -> None:
 
     if "cold" in parts:
         for name, (command, stdin, repeats, env) in cold_commands(args).items():
+            if name != "python" and not wanted(name.split(":")[0]):
+                continue
             table[f"cold:{name}"] = {"sec": cold_start(command, stdin, repeats, env), "repeats": repeats}
             save()
             print(f"cold {name}: {table[f'cold:{name}']['sec']:.3f} s", flush=True)
 
     if "sizes" in parts:
-        table["sizes"] = sizes(args)
+        table["sizes"] = table.get("sizes", {}) | sizes(args, wanted)
         save()
         print(table["sizes"], flush=True)
 

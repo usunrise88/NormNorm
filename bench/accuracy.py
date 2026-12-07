@@ -13,15 +13,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import loose, read_json, reference_sets, write_json  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-ALL = ["identity", "normnorm-main", "normnorm-ffi", "ru-normalizr", "rutextnorm", "runorm-small", "runorm-medium", "runorm-big"]
+ALL = ["identity", "normnorm-main", "normnorm-ffi", "ru-normalizr", "rutextnorm", "runorm-small", "runorm-medium", "runorm-big",
+       "saarus72"]
 # "normnorm-ffi" is NormNorm called from Python through its C interface: measured only when named in --systems
 
 
 def run_worker(system, inputs: Path, out: Path, args, device=None, passes=1) -> dict:
-    device = device or (args.device if system.startswith("runorm") else "cpu")
+    device = device or (args.device if system.startswith(("runorm", "saarus")) else "cpu")
     cmd = [sys.executable, "-I", str(HERE / "worker.py"), "--system", system, "--inputs", str(inputs), "--out", str(out),
            "--device", device, "--passes", str(passes), "--nn-main", args.nn_main, "--nn-import", args.nn_import,
-           "--models", args.models]
+           "--models", args.models, "--dtype", args.gpu_dtype if device == "cuda" else "float32"]
     log = out.with_suffix(".log")
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("w", encoding="utf-8") as f:
@@ -38,7 +39,9 @@ def common_args(a: argparse.ArgumentParser) -> None:
     a.add_argument("--nn-import", default=str(HERE.parent), help="NormNorm tree of the \"normnorm-ffi\" system")
     a.add_argument("--models", required=True)
     a.add_argument("--systems", default=",".join(s for s in ALL if s != "normnorm-ffi"))
-    a.add_argument("--device", default="cuda", choices=["cpu", "cuda"], help="device for RUNorm")
+    a.add_argument("--device", default="cuda", choices=["cpu", "cuda"], help="device for the neural systems")
+    a.add_argument("--gpu-dtype", default="float32", choices=["float32", "bfloat16", "float16"],
+                   help="saarus72 on the GPU: its float32 weights take 3.3 GB of video memory")
 
 
 def score(cases, by_id) -> dict:

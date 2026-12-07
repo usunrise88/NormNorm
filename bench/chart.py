@@ -15,7 +15,8 @@ from common import read_json  # noqa: E402
 from google import NUMERIC  # noqa: E402
 
 SYSTEMS = [("normnorm-main", "NormNorm"), ("rutextnorm", "rutextnorm"), ("ru-normalizr", "ru-normalizr"),
-           ("runorm-small", "RUNorm small"), ("runorm-medium", "RUNorm medium"), ("runorm-big", "RUNorm big")]
+           ("saarus72", "saarus72"), ("runorm-small", "RUNorm small"), ("runorm-medium", "RUNorm medium"),
+           ("runorm-big", "RUNorm big")]
 OURS = "normnorm-main"
 COLUMNS = [("value", "Число верно, %"), ("form", "Число дословно, %"), ("sentences", "Предложение целиком, %"),
            ("ms", "Время на предложение")]
@@ -28,7 +29,7 @@ THEMES = {
              "ours": "#338ced", "rest": "#656d77"},
 }
 
-WIDTH, HEIGHT = 880, 246
+WIDTH, HEIGHT = 880, 288
 NAMES_END, FIRST, COLUMN, PLOT = 120, 132, 184, 116  # names end here; columns start here; column width; plot length
 TOP, ROW, BAR = 36, 26, 14
 LOG_FROM, LOG_TO = -3, 3  # 1 µs … 1 s, in milliseconds
@@ -56,7 +57,7 @@ def measures(work: Path) -> tuple[dict[str, dict[str, float]], int]:
         total, form, value = (sum(r["classes"].get(c, [0, 0, 0])[i] for c in NUMERIC) for i in range(3))
         done, right = r["sentences"]["all"]
         out[key] = {"value": 100 * value / total, "form": 100 * form / total, "sentences": 100 * right / done,
-                    "ms": speed[f"latency:{key}:cpu"]["p50_ms"]}
+                    "ms": speed[f"latency:{key}:cpu"]["mean_ms"]}
     return out, google["_data"]["sentences"]
 
 
@@ -121,9 +122,10 @@ def chart(data: dict, sentences: int, date: str, theme: str) -> str:
                         700 if system == OURS else 400, "end"))
     for i, (key, title) in enumerate(COLUMNS):
         out += column(FIRST + COLUMN * i, key, title, data, c)
-    note = f"Google TN, русский тест: {count} предложений, {date}. CPU, медиана, шкала времени логарифмическая."
-    caveat = "NormNorm вызван из Rust, остальные из Python. rutextnorm настроен на этом эталоне."
-    out += [text(12, HEIGHT - 24, note, c["muted"], 11.5), text(12, HEIGHT - 8, caveat, c["muted"], 11.5)]
+    notes = [f"Google TN, русский тест: {count} предложений, {date}. CPU, среднее время, шкала времени логарифмическая.",
+             "NormNorm вызван из Rust, остальные из Python. rutextnorm настроен на этом эталоне.",
+             "saarus72 дообучалась в том числе на данных конкурса Kaggle из того же корпуса."]
+    out += [text(12, HEIGHT - 8 - 16 * (len(notes) - 1 - i), line, c["muted"], 11.5) for i, line in enumerate(notes)]
     out.append("</svg>")
     return "\n".join(out) + "\n"
 

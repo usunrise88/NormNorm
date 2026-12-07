@@ -17,6 +17,9 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import saarus  # noqa: E402
+
 NN_FLAGS = {"tts": ["--translit-latin"], "safe": ["--no-acronyms"], "plain": []}
 
 
@@ -120,6 +123,8 @@ SYSTEMS = {
     "runorm-small": runorm_system("small"),
     "runorm-medium": runorm_system("medium"),
     "runorm-big": runorm_system("big"),
+    "saarus72": saarus.system(saarus.DEMO_MAX_NEW_TOKENS),
+    "saarus72-long": saarus.system(512),  # not in the tables: shows what the demo's limit of 50 tokens costs
 }
 
 
@@ -134,6 +139,7 @@ def main() -> None:
     a.add_argument("--nn-main", default="")
     a.add_argument("--nn-import", default="")
     a.add_argument("--models", default="")
+    a.add_argument("--dtype", default="float32", choices=["float32", "bfloat16", "float16"], help="weights of saarus72")
     args = a.parse_args()
 
     inputs = json.loads(Path(args.inputs).read_text(encoding="utf-8"))
@@ -173,7 +179,7 @@ def main() -> None:
             gpu = torch.cuda.max_memory_reserved() / 1e6
     meta = {"system": args.system, "device": args.device, "load_sec": load, "passes_sec": passes,
             "peak_rss_mb": None if args.system == "normnorm-main" else peak_rss_mb(), "peak_gpu_mb": gpu,
-            "torch_threads": threads}
+            "torch_threads": threads, "dtype": args.dtype if args.system.startswith("saarus") else None}
     Path(args.out).write_text(json.dumps({"meta": meta, "results": results}, ensure_ascii=False), encoding="utf-8")
     errors = sum(r["error"] is not None for r in results)
     print(f"{args.system} [{args.device}]: {len(results)} inputs, {passes[-1]:.1f} s, errors {errors}", flush=True)

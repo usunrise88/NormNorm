@@ -304,6 +304,79 @@
   },
   "runorm-big": {
    "weights_bytes": 1712635761
+  },
+  "saarus72": {
+   "packages_bytes": 4258190269,
+   "largest": [
+    [
+     "torch",
+     4105325931
+    ],
+    [
+     "transformers",
+     52813292
+    ],
+    [
+     "numpy",
+     42205925
+    ],
+    [
+     "sympy",
+     27050549
+    ],
+    [
+     "tokenizers",
+     7652515
+    ]
+   ],
+   "packages": 25,
+   "weights_bytes": 3285167421
   }
+ },
+ "latency:saarus72:cuda": {
+  "calls": 500,
+  "p50_ms": 139.72129998728633,
+  "p95_ms": 719.3345000268891,
+  "mean_ms": 203.7681540006306,
+  "total_sec": 101.8840770003153,
+  "chars_per_sec": 369.73392809833695,
+  "system": "saarus72",
+  "device": "cuda",
+  "load_sec": 7.584574699983932,
+  "passes_sec": [
+   101.8840770003153
+  ],
+  "peak_rss_mb": 5582.311424,
+  "peak_gpu_mb": 1755.316224,
+  "torch_threads": 14,
+  "dtype": "bfloat16",
+  "errors": 0
+ },
+ "latency:saarus72:cpu": {
+  "calls": 500,
+  "p50_ms": 418.65360003430396,
+  "p95_ms": 2168.521099956706,
+  "mean_ms": 615.6845341990702,
+  "total_sec": 307.8422670995351,
+  "chars_per_sec": 122.36786181093223,
+  "system": "saarus72",
+  "device": "cpu",
+  "load_sec": 6.01801129989326,
+  "passes_sec": [
+   307.8422670995351
+  ],
+  "peak_rss_mb": 3771.895808,
+  "peak_gpu_mb": null,
+  "torch_threads": 14,
+  "dtype": "float32",
+  "errors": 0
+ },
+ "cold:saarus72:cuda": {
+  "sec": 12.054607099969871,
+  "repeats": 3
+ },
+ "cold:saarus72:cpu": {
+  "sec": 9.035371499950998,
+  "repeats": 3
  }
 }

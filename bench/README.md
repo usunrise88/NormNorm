@@ -16,7 +16,12 @@
   cargo build --release -p normnorm-ffi                      # только для системы normnorm-ffi
   ```
 
-* Веса RUNorm (≈2,4 ГБ): `python -I bench/fetch_models.py bench/work/models`.
+* Веса нейросетевых систем: `python -I bench/fetch_models.py bench/work/models` — RUNorm (≈2,4 ГБ) и
+  [saarus72](https://huggingface.co/saarus72/russian_text_normalizer) (≈3,3 ГБ); можно назвать одну из них:
+  `... bench/work/models saarus72`. Модель saarus72 заполняет только фрагменты в квадратных скобках; разметка фрагментов
+  и подстановка ответа берутся из `app.py`
+  [демо автора](https://huggingface.co/spaces/saarus72/russian-text-normalization). Этот файл скачивается той же
+  командой (ревизия и SHA-256 закреплены в [saarus.py](saarus.py)) и в репозиторий не копируется.
 * Русская часть данных Google (Sproat & Jaitly, CC BY-SA 4.0): архив `ru_with_types.tgz` (1,5 ГБ) со страницы
   [Kaggle](https://www.kaggle.com/datasets/richardwilliamsproat/text-normalization-for-english-russian-and-polish);
   для замеров нужен файл `output-00099-of-00100`. В репозиторий данные не кладутся. Скачанный 2026-12-03 архив
@@ -36,8 +41,13 @@ python -I bench/chart.py --work bench/results/2026-12-03 --out docs/images      
 ```
 
 `COMMON` — это `--work bench/work --models bench/work/models --nn-main target/release/normnorm`.
-`--systems a,b` ограничивает список систем, `--device cpu|cuda` задаёт устройство для RUNorm в замерах точности.
-`speed.py` меряет в том числе объём на диске и холодный старт; запускать его на свободной машине.
+`--systems a,b` ограничивает список систем (результаты остальных в тех же файлах сохраняются), `--device cpu|cuda`
+задаёт устройство для нейросетей в замерах точности. `speed.py` меряет в том числе объём на диске и холодный старт;
+запускать его на свободной машине.
+
+saarus72 в опубликованных замерах точности работала на процессоре в float32, как в демо (`--device cpu`): веса занимают
+3,3 ГБ, и на занятой видеокарте с 8 ГБ они не помещаются. Для замера скорости на GPU в этом случае есть
+`--gpu-dtype bfloat16`. Полный прогон saarus72 по тесту Google и наборам занимает на i7-12700H около двух часов.
 
 ## Правила
 
