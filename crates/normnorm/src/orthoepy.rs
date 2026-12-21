@@ -237,35 +237,43 @@ pub(crate) fn apply<'a>(
         }
         let word = &text[ws..we];
         lowercase_into(&mut lower, word);
-
-        let mut rep: Option<(String, String, f32)> = None;
-        if let Some(e) = user.and_then(|u| u.get(&lower)) {
-            if e.respelling != lower {
-                rep = Some((e.respelling.clone(), e.rule.clone(), 1.0));
-            } else {
-                continue; // protected by the user
+        // the whole word first: the lexicon knows some compounds ("кое-что", "что-то")
+        let whole = lookup(text, ws, word, &lower, true, mode, user, builtin, skipped);
+        let parts: Vec<(usize, usize, Option<(String, String, f32)>)> = match whole {
+            Lookup::Protected => continue,
+            Lookup::Rep(r) => vec![(ws, we, Some(r))],
+            Lookup::None if !word.contains('-') => continue,
+            // a compound the lexicon does not know ("интернет-магазин", "бизнес-ланч", "чего-то"):
+            // every part is a word of its own
+            Lookup::None => {
+                let mut v = Vec::new();
+                let mut ps = ws;
+                for (k, part) in word.split('-').enumerate() {
+                    let pe = ps + part.len();
+                    lowercase_into(&mut lower, part);
+                    if let Lookup::Rep(r) = lookup(text, ps, part, &lower, k == 0, mode, user, builtin, skipped) {
+                        v.push((ps, pe, Some(r)));
+                    }
+                    ps = pe + 1;
+                }
+                v
             }
-        } else if let Some(e) = builtin.get(&lower) {
-            if !e.full_only || mode == OrthoepyMode::Full {
-                rep = Some((e.respelling.clone(), e.rule.clone(), 0.99));
-            }
-        }
-        if rep.is_none() && !lower.contains('-') {
-            rep = rules(text, ws, word, &lower, mode, skipped);
-        }
-        if let Some((r, rule, conf)) = rep {
-            let r = match_case(word, &r);
-            if r == word {
+        };
+        for (ps, pe, rep) in parts {
+            let Some((r, rule, conf)) = rep else { continue };
+            let piece = &text[ps..pe];
+            let r = match_case(piece, &r);
+            if r == piece {
                 continue;
             }
-            out.push_str(&text[copied..ws]);
+            out.push_str(&text[copied..ps]);
             out.push_str(&r);
-            copied = we;
+            copied = pe;
             edits.push(StageEdit {
                 stage: Stage::Orthoepy,
-                span: ws..we,
+                span: ps..pe,
                 rule_id: rule,
-                before: word.to_string(),
+                before: piece.to_string(),
                 after: r,
                 confidence: conf,
             });
@@ -276,6 +284,48 @@ pub(crate) fn apply<'a>(
     }
     out.push_str(&text[copied..]);
     Cow::Owned(out)
+}
+
+enum Lookup {
+    /// the user lexicon keeps the word as it is
+    Protected,
+    Rep((String, String, f32)),
+    None,
+}
+
+/// What to read instead of `word` (`lower` is its lowercase): the user lexicon, the built-in one, then the rules.
+/// `head` is false for the second and later parts of a compound: a capital letter there is a name, not the start
+/// of a sentence, so the rules leave it alone.
+#[allow(clippy::too_many_arguments)]
+fn lookup(
+    text: &str,
+    ws: usize,
+    word: &str,
+    lower: &str,
+    head: bool,
+    mode: OrthoepyMode,
+    user: Option<&OrthoLexicon>,
+    builtin: &OrthoLexicon,
+    skipped: &mut Vec<StageEdit>,
+) -> Lookup {
+    if let Some(e) = user.and_then(|u| u.get(lower)) {
+        if e.respelling != lower {
+            return Lookup::Rep((e.respelling.clone(), e.rule.clone(), 1.0));
+        }
+        return Lookup::Protected;
+    }
+    if let Some(e) = builtin.get(lower) {
+        if !e.full_only || mode == OrthoepyMode::Full {
+            return Lookup::Rep((e.respelling.clone(), e.rule.clone(), 0.99));
+        }
+    }
+    if lower.contains('-') || (!head && word.chars().next().is_some_and(is_cyr_upper)) {
+        return Lookup::None;
+    }
+    match rules(text, ws, word, lower, mode, skipped) {
+        Some(r) => Lookup::Rep(r),
+        None => Lookup::None,
+    }
 }
 
 fn rules(
@@ -352,6 +402,26 @@ mod tests {
         assert_eq!(run("тест кафе", OrthoepyMode::Full), "тэст кафэ");
         assert_eq!(run("info@что.рф что", OrthoepyMode::Safe), "info@что.рф што");
         assert_eq!(run("Доктор Живаго и Толстого", OrthoepyMode::Full), "Доктор Живаго и Толстого");
+    }
+
+    #[test]
+    fn hyphen_compounds() {
+        assert_eq!(run("интернет-магазин", OrthoepyMode::Full), "интэрнэт-магазин");
+        assert_eq!(run("Интернет-магазин", OrthoepyMode::Full), "Интэрнэт-магазин");
+        assert_eq!(run("кафе-бар и тест-драйв", OrthoepyMode::Full), "кафэ-бар и тэст-драйв");
+        assert_eq!(run("чего-то красно-белого", OrthoepyMode::Full), "чево-то красно-белово");
+        assert_eq!(run("Что-то, кое-что", OrthoepyMode::Safe), "Што-то, кое-што");
+        // a capital after the hyphen is a name: only the lexicon may touch it
+        assert_eq!(run("Иванова-Толстого", OrthoepyMode::Full), "Иванова-Толстого");
+        assert_eq!(run("интернет-магазин", OrthoepyMode::Safe), "интернет-магазин");
+        // one edit per changed part, spans inside the word
+        let mut e = Vec::new();
+        let mut k = Vec::new();
+        let s = "в интернет-кафе";
+        assert_eq!(apply(s, OrthoepyMode::Full, None, &mut e, &mut k), "в интэрнэт-кафэ");
+        assert_eq!(e.len(), 2);
+        assert_eq!(&s[e[0].span.clone()], "интернет");
+        assert_eq!(&s[e[1].span.clone()], "кафе");
     }
 
     #[test]
